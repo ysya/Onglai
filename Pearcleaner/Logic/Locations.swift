@@ -33,7 +33,7 @@ class Locations: ObservableObject {
         "\(home)/Public",
     ]
 
-    let cacheDir: String
+    let darwinCacheDirectory: URL?
     let tempDir: String
 
     var apps: Category
@@ -49,7 +49,7 @@ class Locations: ObservableObject {
 
     init() {
         let (cacheDir, tempDir) = darwinCT()
-        self.cacheDir = cacheDir
+        self.darwinCacheDirectory = cacheDir.hasPrefix("/") ? URL(fileURLWithPath: cacheDir, isDirectory: true).standardizedFileURL : nil
         self.tempDir = tempDir
 
         self.apps = Category(name: "Apps", paths: [
@@ -114,7 +114,7 @@ class Locations: ObservableObject {
             "/usr/local/sbin",
             "/usr/local/share",
             "/usr/local/var",
-            cacheDir,
+            darwinCacheDirectory?.path ?? cacheDir,
             tempDir
         ])
 

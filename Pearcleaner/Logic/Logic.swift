@@ -358,8 +358,7 @@ func getSortedApps(paths: [String], useStreaming: Bool = false, loadID: UUID? = 
 
 // Get directory path for darwin cache and temp directories
 func darwinCT() -> (String, String) {
-    let command = "echo $(getconf DARWIN_USER_CACHE_DIR) $(getconf DARWIN_USER_TEMP_DIR)"
-//    let command = "echo $(realpath $(getconf DARWIN_USER_CACHE_DIR)) $(realpath $(getconf DARWIN_USER_TEMP_DIR))"
+    let command = "echo $(/usr/bin/getconf DARWIN_USER_CACHE_DIR) $(/usr/bin/getconf DARWIN_USER_TEMP_DIR)"
     let process = Process()
     process.launchPath = "/bin/bash"
     process.arguments = ["-c", command]
@@ -470,6 +469,8 @@ func showAppInFiles(
         appState.appInfo = .empty
         appState.selectedItems = []
         appState.verifiedUninstallItems = []
+        appState.optionalUninstallItems = [:]
+        appState.relatedUninstallItems = [:]
 
         // Initialize per-app sensitivity from global setting if not already set
         if appState.perAppSensitivity[appInfo.path.path] == nil {

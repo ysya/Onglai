@@ -38,6 +38,95 @@ final class CleanupWorkflowTests: XCTestCase {
         XCTAssertEqual(Set(found.map(\.path)), Set([support, scripts, preferences, container].map(\.path)))
     }
 
+    func testUninstallFindsOnlyTheSelectedAppsDarwinCaches() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library")
+        let cache = root.appendingPathComponent("C")
+        let identifier = "com.example.Browser"
+        let expected = [identifier, "com.apple.WebKit.WebContent+\(identifier)", "com.apple.WebKit.Networking+\(identifier)"]
+        let shared = ["com.apple.WebKit.GPU", "com.apple.WebKit.Networking", "\(identifier).helper", "\(identifier).dev",
+                      "com.apple.WebKit.Networking+\(identifier).dev", "com.apple.WebKit.Other+\(identifier)"]
+        for name in expected + shared {
+            try manager.createDirectory(at: cache.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try manager.createSymbolicLink(at: cache.appendingPathComponent("com.apple.WebKit.GPU+\(identifier)"),
+                                       withDestinationURL: cache.appendingPathComponent("com.apple.WebKit.GPU"))
+        try manager.createDirectory(at: root.appendingPathComponent("T/\(identifier)"), withIntermediateDirectories: true)
+
+        let found = DeletionSafetyPolicy.ownedLibraryFiles(
+            bundleIdentifier: identifier, userLibrary: library, localLibrary: nil, darwinCacheDirectory: cache
+        ) { _, _ in XCTFail("The fixture is readable") }
+
+        XCTAssertEqual(Set(found.map(\.path)), Set(expected.map { cache.appendingPathComponent($0).path }))
+        XCTAssertTrue(found.allSatisfy { categorizeFile($0, darwinCacheDirectory: cache) == .caches })
+    }
+
+    func testChromiumProfileAndCacheUseTheDeclaredProductDirectory() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library")
+        let app = root.appendingPathComponent("Browser.app")
+        let identifier = "com.example.Browser"
+        let product = "Vendor/Browser Preview"
+        try makeUninstallBundle(at: app, executable: "Browser", identifier: identifier, extraInfo: ["CrProductDirName": product])
+        try manager.createDirectory(at: app.appendingPathComponent("Contents/Frameworks/Chromium Framework.framework/Helpers"), withIntermediateDirectories: true)
+        let profile = library.appendingPathComponent("Application Support/\(product)")
+        let cache = library.appendingPathComponent("Caches/\(product)")
+        for directory in [profile, cache, library.appendingPathComponent("Caches/Vendor/Browser Release")] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data("{}".utf8).write(to: profile.appendingPathComponent("Local State"))
+        try manager.createDirectory(at: cache.appendingPathComponent("Default/Code Cache"), withIntermediateDirectories: true)
+
+        let discovery = DeletionSafetyPolicy.chromiumData(appBundle: app, userLibrary: library, installedApps: [])
+        XCTAssertEqual(discovery?.profile?.path, profile.path)
+        XCTAssertEqual(discovery?.cache?.path, cache.path)
+        XCTAssertTrue(discovery?.canPreselectCache == true)
+        XCTAssertTrue(discovery?.otherOwners.isEmpty == true)
+
+        let otherApp = root.appendingPathComponent("Another Browser.app")
+        try makeUninstallBundle(at: otherApp, executable: "Another Browser", identifier: "com.example.Other",
+                               extraInfo: ["CrProductDirName": product.lowercased()])
+        let shared = DeletionSafetyPolicy.chromiumData(appBundle: app, userLibrary: library, installedApps: [otherApp])
+        XCTAssertEqual(shared?.otherOwners, ["Another Browser"])
+        XCTAssertNil(DeletionSafetyPolicy.chromiumProductDirectory("Vendor/../Browser"))
+        XCTAssertNil(DeletionSafetyPolicy.chromiumProductDirectory("/tmp/Browser"))
+
+        try Data().write(to: cache.appendingPathComponent("Default/Bookmarks"))
+        let mixedCache = DeletionSafetyPolicy.chromiumData(appBundle: app, userLibrary: library, installedApps: [])
+        XCTAssertEqual(mixedCache?.cache?.path, cache.path)
+        XCTAssertTrue(mixedCache?.canPreselectCache == false)
+    }
+
+    func testBulkSelectionRequiresAnIndividualSelectionForPersonalData() {
+        let profile = URL(fileURLWithPath: "/tmp/Profile")
+        let cache = URL(fileURLWithPath: "/tmp/Cache")
+        let selection = FileSelectionSummary(selected: [], visible: [profile, cache], optIn: [profile])
+
+        XCTAssertEqual(selection.togglingVisibleSelection(), [cache])
+        XCTAssertEqual(selection.selectingOnlyVisible(), [cache])
+        let manuallySelected = FileSelectionSummary(selected: [profile], visible: [profile, cache], optIn: [profile])
+        XCTAssertEqual(manuallySelected.selectingOnlyVisible(), [profile, cache])
+        let allSelected = FileSelectionSummary(selected: [profile, cache], visible: [profile, cache], optIn: [profile])
+        XCTAssertTrue(allSelected.togglingVisibleSelection().isEmpty)
+    }
+
+    func testRelatedComponentsBlockTheirExternalParentsButMoveWithTheAppBundle() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let embedded = app.appendingPathComponent("Contents/Library/LaunchAgents/example.plist")
+        let externalDirectory = URL(fileURLWithPath: "/Library/Application Support/Example")
+        let external = externalDirectory.appendingPathComponent("helper")
+
+        let candidates = DeletionSafetyPolicy.uninstallCandidates(
+            [app, embedded, externalDirectory, external], appBundle: app,
+            ownedFiles: [app, externalDirectory], relatedFiles: [embedded, external]
+        )
+        XCTAssertEqual(candidates, [app])
+    }
+
     func testUninstallDiscoversOnlyDeclaredEmbeddedExtensionContainers() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -185,6 +274,99 @@ final class CleanupWorkflowTests: XCTestCase {
         ) { _, _ in XCTFail("The fixture is readable") }
 
         XCTAssertEqual(Set(found.map(\.path)), Set([userReport.path, localReport.path]))
+    }
+
+    func testUninstallMatchesCrashReportsUsingBothIPSObjects() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let app = root.appendingPathComponent("Example.app")
+        let identifier = "com.example.Example"
+        try makeUninstallBundle(at: app, executable: "Example", identifier: identifier)
+        let library = root.appendingPathComponent("Library")
+        let reports = library.appendingPathComponent("Logs/DiagnosticReports")
+        try manager.createDirectory(at: reports, withIntermediateDirectories: true)
+        let executable = app.appendingPathComponent("Contents/MacOS/Example").path
+
+        func writeReport(_ name: String, type: String = "309", path: String, owner: String) throws -> URL {
+            let metadata = try JSONSerialization.data(withJSONObject: ["bug_type": type, "bundleID": identifier])
+            let body = try JSONSerialization.data(withJSONObject: [
+                "procPath": path, "bundleInfo": ["CFBundleIdentifier": owner]
+            ], options: .prettyPrinted)
+            let url = reports.appendingPathComponent(name + ".ips")
+            try (metadata + Data([0x0a]) + body).write(to: url)
+            return url
+        }
+
+        let crash = try writeReport("Crash", path: executable, owner: identifier)
+        _ = try writeReport("Stackshot", type: "288", path: executable, owner: identifier)
+        _ = try writeReport("ConflictingIdentifier", path: executable, owner: "com.example.Other")
+        _ = try writeReport("OtherCopy", path: executable.replacingOccurrences(of: "/Example.app/", with: "/Other.app/"), owner: identifier)
+        try Data("{\"bug_type\":\"309\",\"bundleID\":\"\(identifier)\"}\n{".utf8)
+            .write(to: reports.appendingPathComponent("Truncated.ips"))
+        try manager.createSymbolicLink(at: reports.appendingPathComponent("Linked.ips"), withDestinationURL: crash)
+
+        let found = DeletionSafetyPolicy.ownedLibraryFiles(
+            bundleIdentifier: identifier, userLibrary: library, localLibrary: nil, appBundle: app
+        ) { _, _ in XCTFail("The fixture is readable") }
+
+        XCTAssertEqual(Set(found.map(\.path)), [crash.path])
+    }
+
+    func testUninstallFindsShipItCacheOnlyWithAnEmbeddedShipItExecutable() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let identifier = "com.example.Example"
+        let app = root.appendingPathComponent("Example.app")
+        try makeUninstallBundle(at: app, executable: "Example", identifier: identifier)
+        let library = root.appendingPathComponent("Library")
+        let cache = library.appendingPathComponent("Caches/\(identifier).ShipIt")
+        for directory in [cache, library.appendingPathComponent("Caches/\(identifier).ShipIt.backup")] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let framework = app.appendingPathComponent("Contents/Frameworks/Squirrel.framework")
+        let resources = framework.appendingPathComponent("Versions/A/Resources")
+        try manager.createDirectory(at: resources, withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: framework.appendingPathComponent("Resources"), withDestinationURL: resources)
+
+        func findPaths() -> Set<String> {
+            let found = DeletionSafetyPolicy.ownedLibraryFiles(
+                bundleIdentifier: identifier, userLibrary: library, localLibrary: nil, appBundle: app
+            ) { _, _ in XCTFail("The fixture is readable") }
+            return Set(found.map(\.path))
+        }
+
+        let helper = resources.appendingPathComponent("ShipIt")
+        let outside = root.appendingPathComponent("OtherShipIt")
+        try Data().write(to: outside)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: outside.path)
+        try manager.createSymbolicLink(at: helper, withDestinationURL: outside)
+        XCTAssertTrue(findPaths().isEmpty)
+
+        try manager.removeItem(at: helper)
+        try Data().write(to: helper)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        XCTAssertEqual(findPaths(), [cache.path])
+    }
+
+    func testUninstallDoesNotClaimChromeOrBraveDataForAnUnsignedBundle() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library")
+        for (identifier, profile) in [("com.google.Chrome", "Google/Chrome"), ("com.brave.Browser", "BraveSoftware/Brave-Browser")] {
+            let app = root.appendingPathComponent("\(identifier).app")
+            try makeUninstallBundle(at: app, executable: "Browser", identifier: identifier)
+            for location in ["Application Support", "Caches"] {
+                try manager.createDirectory(at: library.appendingPathComponent("\(location)/\(profile)"), withIntermediateDirectories: true)
+            }
+
+            let found = DeletionSafetyPolicy.ownedLibraryFiles(
+                bundleIdentifier: identifier, userLibrary: library, localLibrary: nil, appBundle: app
+            ) { _, _ in XCTFail("The fixture is readable") }
+            XCTAssertTrue(found.isEmpty)
+        }
     }
 
     private func makeUninstallBundle(at bundle: URL, executable: String, identifier: String, extraInfo: [String: Any] = [:]) throws {

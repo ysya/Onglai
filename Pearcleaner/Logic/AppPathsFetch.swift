@@ -28,6 +28,8 @@ class AppPathFinder {
     private var appInfo: AppInfo
     private var locations: Locations
     private var ownedFiles = Set<URL>()
+    private(set) var optionalUninstallItems: [URL: String] = [:]
+    private(set) var relatedUninstallItems: [URL: String] = [:]
     private let collectionAccessQueue = DispatchQueue(label: "me.ysya.Onglai.appPathFinder.collectionAccess")
     @AppStorage("settings.general.searchSensitivity") private var sensitivityLevel: SearchSensitivityLevel = .strict
     @AppStorage("settings.general.searchTextContent") private var searchTextContent: Bool = false
@@ -147,6 +149,8 @@ class AppPathFinder {
 
     /// Uses Launch Services to protect identifier-scoped data still used by another copy.
     private func verifiedUninstallFiles() -> Set<URL> {
+        optionalUninstallItems.removeAll()
+        relatedUninstallItems.removeAll()
         let bundle = appInfo.uninstallBundleURL.standardizedFileURL
         guard !DeletionSafetyPolicy.isSystemApp(bundle), DeletionSafetyPolicy.isUnaliased(bundle) else { return [] }
         let bundlePath = bundle.path
@@ -157,6 +161,10 @@ class AppPathFinder {
         }
         guard !identifier.isEmpty, identifier != "-" else { return verified }
 
+        let userLibrary = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+        let localLibrary = URL(fileURLWithPath: "/Library")
+        let installedApps = installedApplicationsForUninstall()
+
         let copies = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)
         let hasOtherCopy = copies.contains { copy in
             let copyPath = copy.resolvingSymlinksInPath().standardizedFileURL.path
@@ -166,13 +174,69 @@ class AppPathFinder {
         if !hasOtherCopy {
             verified.formUnion(DeletionSafetyPolicy.ownedLibraryFiles(
                 bundleIdentifier: identifier,
-                userLibrary: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
-                localLibrary: URL(fileURLWithPath: "/Library"),
+                userLibrary: userLibrary,
+                localLibrary: localLibrary,
                 appBundle: appInfo.path,
+                darwinCacheDirectory: locations.darwinCacheDirectory,
                 onReadError: recordReadFailure
             ))
+            if let browser = DeletionSafetyPolicy.chromiumData(
+                appBundle: appInfo.path, userLibrary: userLibrary, installedApps: installedApps
+            ) {
+                if browser.otherOwners.isEmpty {
+                    if let profile = browser.profile {
+                        verified.insert(profile)
+                        optionalUninstallItems[profile] = String(localized: "Browser profile may contain bookmarks, history, and extensions.")
+                    }
+                    if let cache = browser.cache {
+                        verified.insert(cache)
+                        if !browser.canPreselectCache {
+                            optionalUninstallItems[cache] = String(localized: "Review this browser cache before selecting it.")
+                        }
+                    }
+                } else {
+                    let owners = browser.otherOwners.joined(separator: ", ")
+                    for path in [browser.profile, browser.cache].compactMap({ $0 }) {
+                        verified.remove(path)
+                        relatedUninstallItems[path] = String(localized: "Browser data also used by \(owners).")
+                    }
+                }
+            }
+            for name in ["com.spotify.client", "com.raycast.macos"] where identifier == name {
+                let path = userLibrary.appendingPathComponent("Caches/\(name)").standardizedFileURL
+                if verified.contains(path) {
+                    optionalUninstallItems[path] = String(localized: "This cache may contain offline downloads or clipboard history.")
+                }
+            }
         }
+        relatedUninstallItems.merge(UninstallBackgroundServices.relatedItems(
+            appBundle: appInfo.path, userLibrary: userLibrary, localLibrary: localLibrary, onReadError: recordReadFailure
+        )) { existing, _ in existing }
+        relatedUninstallItems.merge(UninstallRelatedComponents.relatedItems(
+            appBundle: appInfo.path, userLibrary: userLibrary, installedApps: installedApps, onReadError: recordReadFailure
+        )) { existing, _ in existing }
         return verified
+    }
+
+    private func installedApplicationsForUninstall() -> [URL] {
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        var apps = Set<URL>()
+        let settings = FolderSettingsManager.shared
+        for folder in Set(settings.folderPaths + settings.defaultPaths) where !shouldStop {
+            let root = URL(fileURLWithPath: folder, isDirectory: true)
+            guard !DeletionSafetyPolicy.isInTrash(root),
+                  let entries = manager.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+                                                   options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in entries {
+                guard !shouldStop else { return [] }
+                guard url.pathExtension == "app", let values = try? url.resourceValues(forKeys: keys),
+                      values.isDirectory == true, values.isSymbolicLink == false else { continue }
+                apps.insert(url.standardizedFileURL)
+                entries.skipDescendants()
+            }
+        }
+        return Array(apps)
     }
 
     var unreadableUninstallPaths: [String] {
@@ -671,7 +735,7 @@ class AppPathFinder {
         }
 
         return DeletionSafetyPolicy.uninstallCandidates(
-            eligible, appBundle: appInfo.uninstallBundleURL, ownedFiles: ownedFiles
+            eligible, appBundle: appInfo.uninstallBundleURL, ownedFiles: ownedFiles, relatedFiles: Set(relatedUninstallItems.keys)
         )
     }
 
@@ -737,6 +801,7 @@ class AppPathFinder {
         let arch = checkAppBundleArchitecture(at: self.appInfo.path.path)
         let ownedPaths = Set(ownedFiles.map(\.path))
         let verifiedItems = Set(fileSize.keys.filter { ownedPaths.contains($0.path) })
+        let optionalItems = optionalUninstallItems.filter { verifiedItems.contains($0.key) }
 
         DispatchQueue.main.async {
             if let scanID = self.scanID {
@@ -749,8 +814,10 @@ class AppPathFinder {
             self.appInfo.arch = arch
             self.appState?.appInfo = self.appInfo
             self.appState?.verifiedUninstallItems = verifiedItems
+            self.appState?.optionalUninstallItems = optionalItems
+            self.appState?.relatedUninstallItems = self.relatedUninstallItems
             if !self.undo {
-                self.appState?.selectedItems = verifiedItems
+                self.appState?.selectedItems = verifiedItems.subtracting(optionalItems.keys)
             }
             self.appState?.progressStep = 0
             if self.scanID == nil { self.appState?.showProgress = false }
@@ -780,9 +847,11 @@ class AppPathFinder {
     }
 
     // CLI preview and removal use the same verified paths and exclusions.
-    func findPathsCLI() -> Set<URL> {
+    func findPathsCLI(includeOptional: Bool = false) -> Set<URL> {
         ownedFiles = verifiedUninstallFiles()
-        return Set(filterCollection(Array(ownedFiles)))
+        let verified = Set(filterCollection(Array(ownedFiles)))
+        optionalUninstallItems = optionalUninstallItems.filter { verified.contains($0.key) }
+        return includeOptional ? verified : verified.subtracting(optionalUninstallItems.keys)
     }
 
     // Custom icon function that handles .app folders intelligently

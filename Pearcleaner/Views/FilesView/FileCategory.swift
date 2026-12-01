@@ -68,8 +68,12 @@ enum FileCategory: String, CaseIterable, Identifiable {
 
 // MARK: - Categorization Function
 
-func categorizeFile(_ url: URL) -> FileCategory {
+func categorizeFile(_ url: URL, darwinCacheDirectory: URL? = nil) -> FileCategory {
     let path = url.path
+
+    if let darwinCacheDirectory, path.hasPrefix(darwinCacheDirectory.path + "/") {
+        return .caches
+    }
 
     // Check if it's an app bundle (should be first)
     if url.pathExtension == "app" {
@@ -188,7 +192,7 @@ struct FileCategoryView: View {
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
-                .disabled(!group.files.contains(where: appState.verifiedUninstallItems.contains))
+                .disabled(!group.files.contains { appState.verifiedUninstallItems.contains($0) && appState.optionalUninstallItems[$0] == nil })
                 .help(group.allSelected ? "Deselect all files in this category" : "Select verified files in this category")
 
                 // Category name

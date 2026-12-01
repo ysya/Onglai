@@ -76,6 +76,12 @@ struct PearCLI: ParsableCommand {
             }
 
             printOS("\nFound \(foundPaths.count) application files.\n")
+            for (url, reason) in appPathFinder.optionalUninstallItems.sorted(by: { $0.key.path < $1.key.path }) {
+                printOS("Opt-in: \(url.path) — \(reason)")
+            }
+            for (url, reason) in appPathFinder.relatedUninstallItems.sorted(by: { $0.key.path < $1.key.path }) {
+                printOS("Related: \(url.path) — \(reason)")
+            }
             for unreadable in appPathFinder.unreadableUninstallPaths {
                 printOS("Could not inspect \(unreadable)\n")
             }
@@ -160,6 +166,9 @@ struct PearCLI: ParsableCommand {
         @Argument(help: "Path to the application")
         var path: String
 
+        @Flag(help: "Also move verified browser profiles and other app data marked as opt-in to Trash")
+        var includeAppData = false
+
         func run() throws {
             // Convert the provided string path to a URL
             let url = URL(fileURLWithPath: path)
@@ -175,7 +184,7 @@ struct PearCLI: ParsableCommand {
                 throw ExitCode.failure
             }
             let appPathFinder = AppPathFinder(appInfo: appInfo, locations: PearCLI.locations)
-            let foundPaths = appPathFinder.findPathsCLI()
+            let foundPaths = appPathFinder.findPathsCLI(includeOptional: includeAppData)
             let unreadable = appPathFinder.unreadableUninstallPaths
             guard unreadable.isEmpty else {
                 printOS("The uninstall scan is incomplete. Could not inspect:\n")
@@ -204,6 +213,9 @@ struct PearCLI: ParsableCommand {
 
             if result.succeeded {
                 printOS("Moved \(result.moved.count) verified items to Trash.\n")
+                if !includeAppData && !appPathFinder.optionalUninstallItems.isEmpty {
+                    printOS("Kept \(appPathFinder.optionalUninstallItems.count) opt-in app data paths.\n")
+                }
                 Foundation.exit(0)
             } else {
                 printOS("Failed to delete some files, they might be protected or in use.\n")

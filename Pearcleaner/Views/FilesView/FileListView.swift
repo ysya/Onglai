@@ -17,21 +17,23 @@ enum FileListViewMode: String {
 struct FileSelectionSummary {
     let selected: Set<URL>
     let visible: Set<URL>
+    let bulkSelectable: Set<URL>
 
-    init(selected: Set<URL>, visible: [URL]) {
+    init(selected: Set<URL>, visible: [URL], optIn: Set<URL> = []) {
         self.selected = selected
         self.visible = Set(visible)
+        self.bulkSelectable = self.visible.subtracting(optIn)
     }
 
     var visibleSelectedCount: Int { selected.intersection(visible).count }
     var hiddenSelectedCount: Int { selected.subtracting(visible).count }
-    var allVisibleSelected: Bool { !visible.isEmpty && visible.isSubset(of: selected) }
+    var allVisibleSelected: Bool { !bulkSelectable.isEmpty && bulkSelectable.isSubset(of: selected) }
 
     func togglingVisibleSelection() -> Set<URL> {
-        allVisibleSelected ? selected.subtracting(visible) : selected.union(visible)
+        allVisibleSelected ? selected.subtracting(visible) : selected.union(bulkSelectable)
     }
 
-    func selectingOnlyVisible() -> Set<URL> { visible }
+    func selectingOnlyVisible() -> Set<URL> { bulkSelectable.union(selected.intersection(visible)) }
 }
 
 struct FileListView: View {
@@ -55,7 +57,8 @@ struct FileListView: View {
     private var selection: FileSelectionSummary {
         FileSelectionSummary(
             selected: appState.selectedItems,
-            visible: filteredFiles.filter { appState.verifiedUninstallItems.contains($0) }
+            visible: filteredFiles.filter { appState.verifiedUninstallItems.contains($0) },
+            optIn: Set(appState.optionalUninstallItems.keys)
         )
     }
     @State private var memoizedFiles: [URL] = []
@@ -87,7 +90,7 @@ struct FileListView: View {
         // Group files by category
         var grouped: [FileCategory: [URL]] = [:]
         for file in filteredFiles {
-            let category = categorizeFile(file)
+            let category = categorizeFile(file, darwinCacheDirectory: locations.darwinCacheDirectory)
             grouped[category, default: []].append(file)
         }
 
@@ -97,7 +100,7 @@ struct FileListView: View {
                 sum + (appState.appInfo.fileSize[url] ?? 0)
             }
 
-            let selectable = files.filter { appState.verifiedUninstallItems.contains($0) }
+            let selectable = files.filter { appState.verifiedUninstallItems.contains($0) && appState.optionalUninstallItems[$0] == nil }
             let selectedCount = selectable.filter { selectedFileItemsLocal.contains($0) }.count
 
             return GroupedFiles(
@@ -149,6 +152,31 @@ struct FileListView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.bottom, 5)
+                    }
+
+                    if !appState.relatedUninstallItems.isEmpty {
+                        DisclosureGroup("\(appState.relatedUninstallItems.count) related components") {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    ForEach(appState.relatedUninstallItems.keys.sorted { $0.path < $1.path }, id: \.self) { url in
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(url.path)
+                                                .font(.caption)
+                                                .textSelection(.enabled)
+                                            if let reason = appState.relatedUninstallItems[url] {
+                                                Text(reason)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                                .padding(.vertical, 5)
+                            }
+                            .frame(maxHeight: 150)
+                        }
+                        .padding(.bottom, 6)
                     }
 
                     if selection.hiddenSelectedCount > 0 {
@@ -276,7 +304,7 @@ struct FileListView: View {
                                 Button(selection.allVisibleSelected ? String(localized: "Deselect Results") : String(localized: "Select Results")) {
                                     appState.selectedItems = selection.togglingVisibleSelection()
                                 }
-                                .disabled(selection.visible.isEmpty)
+                                .disabled(selection.bulkSelectable.isEmpty)
                                 .buttonStyle(ControlGroupButtonStyle(
                                     foregroundColor: ThemeColors.shared(for: colorScheme).accent,
                                     shape: Capsule(style: .continuous),
@@ -375,9 +403,9 @@ struct FileListView: View {
 
     // Helper function to toggle category selection
     private func toggleCategorySelection(_ group: GroupedFiles) {
-        let selectable = Set(group.files).intersection(selection.visible)
+        let selectable = Set(group.files).intersection(selection.bulkSelectable)
         if group.allSelected {
-            selectedFileItemsLocal.subtract(selectable)
+            selectedFileItemsLocal.subtract(Set(group.files).intersection(selection.visible))
         } else {
             selectedFileItemsLocal.formUnion(selectable)
         }

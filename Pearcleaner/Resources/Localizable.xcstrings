@@ -592,6 +592,226 @@
         }
       }
     },
+    "Browser profile may contain bookmarks, history, and extensions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "瀏覽器設定檔可能包含書籤、歷史記錄與擴充功能。"
+          }
+        }
+      }
+    },
+    "Review this browser cache before selecting it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "勾選前請確認這個瀏覽器快取的內容。"
+          }
+        }
+      }
+    },
+    "Browser data also used by %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "瀏覽器資料也由 %@ 使用。"
+          }
+        }
+      }
+    },
+    "This cache may contain offline downloads or clipboard history." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個快取可能包含離線下載或剪貼簿歷史記錄。"
+          }
+        }
+      }
+    },
+    "%lld related components" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個相關元件"
+          }
+        }
+      }
+    },
+    "Selected app data may contain browser history, bookmarks, or other personal content." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取的 App 資料可能包含瀏覽歷史、書籤或其他個人內容。"
+          }
+        }
+      }
+    },
+    "Review external items under Related Components for any additional cleanup." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需進一步清理，請查看「相關元件」中的外部項目。"
+          }
+        }
+      }
+    },
+    "Embedded Launch Agent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內嵌啟動代理程式"
+          }
+        }
+      }
+    },
+    "Embedded Launch Daemon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內嵌背景服務"
+          }
+        }
+      }
+    },
+    "Launch Agent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟動代理程式"
+          }
+        }
+      }
+    },
+    "Launch Daemon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景服務"
+          }
+        }
+      }
+    },
+    "%@ · Running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 執行中"
+          }
+        }
+      }
+    },
+    "%@ · Loaded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 已載入"
+          }
+        }
+      }
+    },
+    "%@ · Status unknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 狀態未知"
+          }
+        }
+      }
+    },
+    "Embedded Login Item" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內嵌登入項目"
+          }
+        }
+      }
+    },
+    "Legacy Privileged Helper" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舊版特權輔助程式"
+          }
+        }
+      }
+    },
+    "Legacy Helper Launch Daemon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舊版輔助程式背景服務"
+          }
+        }
+      }
+    },
+    "App Group declared by this app and also used by %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個 App 宣告的共享容器，%@ 也在使用。"
+          }
+        }
+      }
+    },
+    "App Group declared by this app. Other users are unknown." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個 App 宣告的共享容器。其他使用者未知。"
+          }
+        }
+      }
+    },
+    "Payload listed in installer receipt %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝套件收據 %@ 所列的檔案"
+          }
+        }
+      }
+    },
     "Kept because exclusive ownership could not be verified." : {
       "extractionState" : "manual",
       "localizations" : {

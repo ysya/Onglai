@@ -27,6 +27,8 @@ class AppState: ObservableObject {
     @Published var sortedApps: [AppInfo] = []
     @Published var selectedItems = Set<URL>()
     @Published var verifiedUninstallItems = Set<URL>()
+    @Published var optionalUninstallItems: [URL: String] = [:]
+    @Published var relatedUninstallItems: [URL: String] = [:]
     @Published var currentView = CurrentDetailsView.empty
     @Published var currentPage: CurrentPage  // Initialized from stored preference in init()
     @Published var showAlert: Bool = false
@@ -63,6 +65,7 @@ class AppState: ObservableObject {
         appInfo.fileIcon = appInfo.fileIcon.filter { !result.moved.contains($0.key) }
         selectedItems = result.failed
         verifiedUninstallItems.subtract(result.moved)
+        optionalUninstallItems = optionalUninstallItems.filter { !result.moved.contains($0.key) }
         let appBundlePath = appInfo.uninstallBundleURL.standardizedFileURL.path
         let appWasRemoved = result.moved.contains { $0.standardizedFileURL.path == appBundlePath }
         if appWasRemoved {

@@ -9,6 +9,9 @@
 /* Begin PBXBuildFile section */
 		01A550000000000000000001 /* updater-rules.json in Resources */ = {isa = PBXBuildFile; fileRef = 01A550000000000000000002 /* updater-rules.json */; };
 		01A000000000000000000023 /* AppLoadCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A000000000000000000022 /* AppLoadCoordinator.swift */; };
+		01A000000000000000000031 /* UninstallSupportArtifacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A000000000000000000030 /* UninstallSupportArtifacts.swift */; };
+		01A000000000000000000033 /* UninstallBackgroundServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A000000000000000000032 /* UninstallBackgroundServices.swift */; };
+		01A000000000000000000035 /* UninstallRelatedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A000000000000000000034 /* UninstallRelatedComponents.swift */; };
 		01A000000000000000000021 /* DeletionSafetyPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A000000000000000000020 /* DeletionSafetyPolicy.swift */; };
 		019FEFEB0000000000000001 /* UserDefaultsTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 019FEFEB0000000000000002 /* UserDefaultsTransfer.swift */; };
 		C707E2942EAF217200AAD817 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = C707E2932EAF217200AAD817 /* Sparkle */; };
@@ -126,6 +129,9 @@
 /* Begin PBXFileReference section */
 		01A550000000000000000002 /* updater-rules.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "updater-rules.json"; sourceTree = "<group>"; };
 		01A000000000000000000011 /* PearcleanerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PearcleanerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		01A000000000000000000030 /* UninstallSupportArtifacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallSupportArtifacts.swift; sourceTree = "<group>"; };
+		01A000000000000000000032 /* UninstallBackgroundServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallBackgroundServices.swift; sourceTree = "<group>"; };
+		01A000000000000000000034 /* UninstallRelatedComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallRelatedComponents.swift; sourceTree = "<group>"; };
 		01A000000000000000000020 /* DeletionSafetyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletionSafetyPolicy.swift; sourceTree = "<group>"; };
 		01A000000000000000000022 /* AppLoadCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLoadCoordinator.swift; sourceTree = "<group>"; };
 		019FEFEB0000000000000002 /* UserDefaultsTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserDefaultsTransfer.swift; sourceTree = "<group>"; };
@@ -300,6 +306,9 @@
 				C77B90152AF19377009CC655 /* AppState.swift */,
 				C7A2A4D52DDB957D006E05E4 /* CLI.swift */,
 				C74FDC622BCD833D00B8960F /* Conditions.swift */,
+				01A000000000000000000030 /* UninstallSupportArtifacts.swift */,
+				01A000000000000000000032 /* UninstallBackgroundServices.swift */,
+				01A000000000000000000034 /* UninstallRelatedComponents.swift */,
 				01A000000000000000000020 /* DeletionSafetyPolicy.swift */,
 				C72893042AFD42E600C8C1CD /* DeepLink.swift */,
 				C77020282EA94D0A00240D58 /* FuzzySearch.swift */,
@@ -727,6 +736,9 @@
 			files = (
 				01A551000000000000000002 /* OnglaiIdentity.swift in Sources */,
 				01A000000000000000000023 /* AppLoadCoordinator.swift in Sources */,
+				01A000000000000000000031 /* UninstallSupportArtifacts.swift in Sources */,
+				01A000000000000000000033 /* UninstallBackgroundServices.swift in Sources */,
+				01A000000000000000000035 /* UninstallRelatedComponents.swift in Sources */,
 				01A000000000000000000021 /* DeletionSafetyPolicy.swift in Sources */,
 				C78FF5E12EC1A3B400FC610A /* PasswordRequestHandler.swift in Sources */,
 				C7DD49EA2BAB4D8100CCBA16 /* AppInfoFetch.swift in Sources */,

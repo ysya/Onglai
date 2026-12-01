@@ -308,6 +308,10 @@ struct FilesView: View {
         let app = appState.appInfo
         let selectedItemsArray = Array(selectedItems)
         let verifiedPaths = Set(appState.verifiedUninstallItems.map(\.path))
+        let optionalPaths = Set(appState.optionalUninstallItems.keys.map(\.path))
+        let includesOptionalData = selectedItems.contains { optionalPaths.contains($0.path) }
+        let bundle = app.uninstallBundleURL.standardizedFileURL
+        let hasExternalComponents = appState.relatedUninstallItems.keys.contains { !$0.path.hasPrefix(bundle.path + "/") }
         let hasRetainedFiles = app.fileSize.keys.contains { !appState.verifiedUninstallItems.contains($0) }
         var message = hasHiddenSelection
             ? String(localized: "Move \(selectedItemsArray.count) selected items to Trash? This includes selected items hidden by the search filter.")
@@ -315,8 +319,15 @@ struct FilesView: View {
         if hasRetainedFiles {
             message += "\n\n" + String(localized: "Shared files and files with unverified ownership are kept.")
         }
+        if includesOptionalData {
+            message += "\n\n" + String(localized: "Selected app data may contain browser history, bookmarks, or other personal content.")
+        }
+        if hasExternalComponents {
+            message += "\n\n" + String(localized: "Review external items under Related Components for any additional cleanup.")
+        }
         showCustomAlert(
-            enabled: confirmAlert || hasHiddenSelection || hasRetainedFiles || !appState.appScanUnreadablePaths.isEmpty,
+            enabled: confirmAlert || hasHiddenSelection || hasRetainedFiles || includesOptionalData || hasExternalComponents
+                || !appState.appScanUnreadablePaths.isEmpty,
             title: String(localized: "Move Selected Files to Trash"),
             message: message,
             okText: "Move to Trash",
@@ -333,7 +344,8 @@ struct FilesView: View {
                     let finder = AppPathFinder(appInfo: app, locations: locations)
                     let attempt = await Task.detached(priority: .userInitiated) { () -> UninstallAttempt in
                         guard quitAppForUninstall(app) else { return .couldNotQuit }
-                        guard Set(finder.findPathsCLI().map(\.path)) == verifiedPaths else { return .scanChanged }
+                        guard Set(finder.findPathsCLI(includeOptional: true).map(\.path)) == verifiedPaths,
+                              Set(finder.optionalUninstallItems.keys.map(\.path)) == optionalPaths else { return .scanChanged }
                         return .moved(FileManagerUndo.shared.deleteFilesWithResult(
                             at: selectedItemsArray, bundleName: app.appName, appBundleToMoveLast: app.uninstallBundleURL
                         ))
@@ -724,6 +736,12 @@ struct FileDetailsItem: View {
                 .font(.footnote)
                 .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                 .help(path.path)
+
+                if let reason = appState.optionalUninstallItems[path] {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
             }
             .onTapGesture {

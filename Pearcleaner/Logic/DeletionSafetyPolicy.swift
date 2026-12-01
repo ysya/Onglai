@@ -11,14 +11,18 @@ enum DeletionSafetyPolicy {
         return path.hasPrefix("/system/") || path == "/applications/safari.app"
     }
 
-    static func uninstallCandidates(_ candidates: [URL], appBundle: URL, ownedFiles: Set<URL> = []) -> [URL] {
+    static func uninstallCandidates(
+        _ candidates: [URL], appBundle: URL, ownedFiles: Set<URL> = [], relatedFiles: Set<URL> = []
+    ) -> [URL] {
         let bundlePath = appBundle.standardizedFileURL.path
         let ownedPaths = Set(ownedFiles.map { $0.standardizedFileURL.path })
+        let relatedPaths = Set(relatedFiles.map { $0.standardizedFileURL.path })
         let sorted = candidates.map(\.standardizedFileURL).sorted { $0.path < $1.path }
         var result: [URL] = []
         for url in sorted {
             let path = url.path
             guard !isInTrash(url), !bundlePath.hasPrefix(path + "/"),
+                  path == bundlePath || !relatedPaths.contains(where: { $0 == path || $0.hasPrefix(path + "/") }),
                   ownedPaths.contains(path) || !ownedPaths.contains(where: { $0.hasPrefix(path + "/") }),
                   !result.contains(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else {
                 continue
@@ -34,6 +38,7 @@ enum DeletionSafetyPolicy {
         userLibrary: URL,
         localLibrary: URL?,
         appBundle: URL? = nil,
+        darwinCacheDirectory: URL? = nil,
         onReadError: (Error, String) -> Void
     ) -> Set<URL> {
         let identifier = bundleIdentifier
@@ -75,6 +80,13 @@ enum DeletionSafetyPolicy {
             }
             add(library.appendingPathComponent("Preferences/\(identifier).plist"), directory: false)
         }
+        if let darwinCacheDirectory {
+            add(darwinCacheDirectory.appendingPathComponent(identifier), directory: true)
+            // Only the per-client WebKit caches belong to the app. The service caches are shared.
+            for process in ["GPU", "Networking", "WebContent"] {
+                add(darwinCacheDirectory.appendingPathComponent("com.apple.WebKit.\(process)+\(identifier)"), directory: true)
+            }
+        }
         for directory in ["Application Scripts", "HTTPStorages", "WebKit"] {
             add(userLibrary.appendingPathComponent("\(directory)/\(identifier)"), directory: true)
         }
@@ -92,10 +104,13 @@ enum DeletionSafetyPolicy {
                    isUnaliased(sparkle), (try? sparkle.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                     add(userLibrary.appendingPathComponent("Preferences/\(domain).plist"), directory: false)
                 }
+                if hasEmbeddedShipIt(in: appBundle) {
+                    add(userLibrary.appendingPathComponent("Caches/\(identifier).ShipIt"), directory: true)
+                }
 
                 for library in libraries {
                     let reports = library.appendingPathComponent("Logs/DiagnosticReports")
-                    for report in contents(of: reports) where report.pathExtension == "diag" && isUnaliased(report) {
+                    for report in contents(of: reports) where ["diag", "ips"].contains(report.pathExtension) && isUnaliased(report) {
                         do {
                             guard try report.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
                                   try diagnosticReportBelongsToBundle(report, appBundle: appBundle) else { continue }
@@ -125,17 +140,16 @@ enum DeletionSafetyPolicy {
                 }
             }
 
-            if let rule = publishedDataDirectories[identifier],
+            if let rule = publishedDataPaths[identifier],
                matchesPublisher(appBundle, identifier: identifier, team: rule.team) {
                 let home = userLibrary.deletingLastPathComponent()
                 for path in rule.directories {
                     add(home.appendingPathComponent(path), directory: true)
                 }
-                add(userLibrary.appendingPathComponent("Caches/\(identifier).ShipIt"), directory: true)
-                add(userLibrary.appendingPathComponent("Preferences/\(identifier).helper.plist"), directory: false)
-                if rule.hasNamespacedShipItPreferences {
-                    byHostOwners.insert(identifier + ".ShipIt")
+                for path in rule.files {
+                    add(home.appendingPathComponent(path), directory: false)
                 }
+                byHostOwners.formUnion(rule.byHostOwners)
             }
         }
 
@@ -167,29 +181,67 @@ enum DeletionSafetyPolicy {
                 reportReadError(error, at: metadata)
             }
         }
+        result.formUnion(UninstallSupportArtifacts.ownedPaths(
+            bundleIdentifier: identifier, userLibrary: userLibrary, localLibrary: localLibrary,
+            appBundle: appBundle, onReadError: onReadError
+        ))
         return result
     }
 
-    private static func isValidPreferenceIdentifier(_ identifier: String) -> Bool {
+    static func isValidPreferenceIdentifier(_ identifier: String) -> Bool {
         let labels = identifier.split(separator: ".", omittingEmptySubsequences: false)
         let validCharacters = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
         return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty && $0.allSatisfy(validCharacters.contains) }
     }
 
-    private static func diagnosticReportBelongsToBundle(_ report: URL, appBundle: URL) throws -> Bool {
+    private static func hasEmbeddedShipIt(in appBundle: URL) -> Bool {
+        let framework = appBundle.appendingPathComponent("Contents/Frameworks/Squirrel.framework").standardizedFileURL
+        guard isUnaliased(framework) else { return false }
+        // Frameworks normally link Resources into a versioned directory inside the framework.
+        let executable = framework.appendingPathComponent("Resources/ShipIt").resolvingSymlinksInPath()
+        return executable.path.hasPrefix(framework.path + "/")
+            && (try? executable.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            && FileManager.default.isExecutableFile(atPath: executable.path)
+    }
+
+    private static func diagnosticProcess(in file: FileHandle) throws -> (path: String, identifier: String)? {
         // A macOS .diag header records the executable's path and identifier before the event details.
-        let file = try FileHandle(forReadingFrom: report)
-        defer { try? file.close() }
-        guard let prefix = try file.read(upToCount: 32 * 1024) else { return false }
+        guard let prefix = try file.read(upToCount: 32 * 1024) else { return nil }
         let lines = String(decoding: prefix, as: UTF8.self).split(whereSeparator: \.isNewline)
         guard lines.first?.hasPrefix("Date/Time:") == true,
-              let eventIndex = lines.firstIndex(where: { $0.hasPrefix("Event:") }) else { return false }
+              let eventIndex = lines.firstIndex(where: { $0.hasPrefix("Event:") }) else { return nil }
         let header = lines[..<eventIndex]
         let paths = header.filter { $0.hasPrefix("Path:") }
         let identifiers = header.filter { $0.hasPrefix("Identifier:") }
-        guard paths.count == 1, identifiers.count == 1 else { return false }
-        let processPath = paths[0].dropFirst("Path:".count).trimmingCharacters(in: .whitespaces)
+        guard paths.count == 1, identifiers.count == 1 else { return nil }
+        let path = paths[0].dropFirst("Path:".count).trimmingCharacters(in: .whitespaces)
         let identifier = identifiers[0].dropFirst("Identifier:".count).trimmingCharacters(in: .whitespaces)
+        return (path, identifier)
+    }
+
+    private static func crashReportProcess(in file: FileHandle) throws -> (path: String, identifier: String)? {
+        // IPS crash reports contain a metadata line followed by the report's JSON object.
+        let maximumSize = 4 * 1024 * 1024
+        guard let data = try file.read(upToCount: maximumSize + 1), data.count <= maximumSize,
+              let newline = data.prefix(16 * 1024).firstIndex(of: 0x0a),
+              let metadata = (try? JSONSerialization.jsonObject(with: data[..<newline])) as? [String: Any],
+              metadata["bug_type"] as? String == "309", let identifier = metadata["bundleID"] as? String,
+              let body = (try? JSONSerialization.jsonObject(with: data[(newline + 1)...])) as? [String: Any],
+              let bundleInfo = body["bundleInfo"] as? [String: Any],
+              bundleInfo["CFBundleIdentifier"] as? String == identifier,
+              let path = body["procPath"] as? String else { return nil }
+        return (path, identifier)
+    }
+
+    static func diagnosticReportBelongsToBundle(_ report: URL, appBundle: URL) throws -> Bool {
+        let file = try FileHandle(forReadingFrom: report)
+        defer { try? file.close() }
+        let process = try report.pathExtension == "ips" ? crashReportProcess(in: file) : diagnosticProcess(in: file)
+        guard let (processPath, identifier) = process else { return false }
+        return diagnosticProcessBelongsToBundle(path: processPath, identifier: identifier, appBundle: appBundle)
+    }
+
+    static func diagnosticProcessBelongsToBundle(path processPath: String, identifier: String, appBundle: URL) -> Bool {
         let appPath = appBundle.standardizedFileURL.path
         guard processPath.hasPrefix(appPath + "/Contents/"), !identifier.isEmpty else { return false }
 
@@ -205,13 +257,111 @@ enum DeletionSafetyPolicy {
         return bundle.infoDictionary?["CFBundleExecutable"] as? String == executable.lastPathComponent
     }
 
-    // Microsoft and Discord document these product-specific data directories.
-    // The local extensions directory and ShipIt paths also appear in the cask manifests.
-    private static let publishedDataDirectories: [String: (team: String, directories: [String], hasNamespacedShipItPreferences: Bool)] = [
-        "com.microsoft.VSCode": ("UBF8T346G9", ["Library/Application Support/Code", ".vscode"], true),
-        "com.microsoft.VSCodeInsiders": ("UBF8T346G9", ["Library/Application Support/Code - Insiders", ".vscode-insiders"], true),
-        "com.hnc.Discord": ("53Q6R32WPB", ["Library/Application Support/discord"], false)
+    // Exact paths documented by publishers or cask manifests, scoped to the publisher's signed app.
+    private static let publishedDataPaths: [String: (team: String, directories: [String], files: [String], byHostOwners: [String])] = [
+        "com.microsoft.VSCode": (
+            "UBF8T346G9", ["Library/Application Support/Code", ".vscode", "Library/Caches/com.microsoft.VSCode.ShipIt"],
+            ["Library/Preferences/com.microsoft.VSCode.helper.plist"], ["com.microsoft.VSCode.ShipIt"]
+        ),
+        "com.microsoft.VSCodeInsiders": (
+            "UBF8T346G9", ["Library/Application Support/Code - Insiders", ".vscode-insiders", "Library/Caches/com.microsoft.VSCodeInsiders.ShipIt"],
+            ["Library/Preferences/com.microsoft.VSCodeInsiders.helper.plist"], ["com.microsoft.VSCodeInsiders.ShipIt"]
+        ),
+        "com.hnc.Discord": (
+            "53Q6R32WPB", ["Library/Application Support/discord", "Library/Caches/com.hnc.Discord.ShipIt"],
+            ["Library/Preferences/com.hnc.Discord.helper.plist"], []
+        )
     ]
+
+    struct ChromiumData {
+        let profile: URL?
+        let cache: URL?
+        let canPreselectCache: Bool
+        let otherOwners: [String]
+    }
+
+    static func chromiumProductDirectory(_ value: String?) -> String? {
+        guard let value, value.utf8.count <= 512, !value.contains("\\"),
+              value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        let components = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count <= 2, components.allSatisfy({
+            !$0.isEmpty && !$0.hasPrefix(".") && $0 == $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }) else { return nil }
+        return value
+    }
+
+    private static let publishedChromiumDirectories = [
+        "com.google.Chrome": "Google/Chrome",
+        "com.brave.Browser": "BraveSoftware/Brave-Browser"
+    ]
+
+    private static func chromiumDirectory(for bundle: Bundle) -> String? {
+        chromiumProductDirectory(bundle.infoDictionary?["CrProductDirName"] as? String)
+            ?? bundle.bundleIdentifier.flatMap { publishedChromiumDirectories[$0] }
+    }
+
+    static func chromiumData(appBundle: URL, userLibrary: URL, installedApps: [URL]) -> ChromiumData? {
+        guard isUnaliased(appBundle), let app = Bundle(url: appBundle), let identifier = app.bundleIdentifier,
+              let product = chromiumDirectory(for: app) else { return nil }
+        let knownPublisher = ["com.google.Chrome": "EQHXZ8M8AV", "com.brave.Browser": "KL8N8XSYF4"][identifier]
+        if let knownPublisher {
+            guard matchesPublisher(appBundle, identifier: identifier, team: knownPublisher),
+                  product == publishedChromiumDirectories[identifier] else { return nil }
+        } else {
+            let frameworks = appBundle.appendingPathComponent("Contents/Frameworks")
+            let children = (try? FileManager.default.contentsOfDirectory(at: frameworks, includingPropertiesForKeys: nil)) ?? []
+            // Chromium ships an embedded framework with its browser helper applications.
+            guard children.contains(where: { framework in
+                let root = framework.resolvingSymlinksInPath().standardizedFileURL
+                let helpers = root.appendingPathComponent("Helpers").resolvingSymlinksInPath().standardizedFileURL
+                return framework.lastPathComponent.hasSuffix(" Framework.framework") && isUnaliased(framework)
+                    && helpers.path.hasPrefix(root.path + "/")
+                    && (try? helpers.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            }) else { return nil }
+        }
+
+        func directory(in folder: String) -> URL? {
+            let candidate = userLibrary.appendingPathComponent("\(folder)/\(product)").standardizedFileURL
+            guard isUnaliased(candidate), let values = try? candidate.resourceValues(forKeys: [.isDirectoryKey, .nameKey]),
+                  values.isDirectory == true, values.name == candidate.lastPathComponent else { return nil }
+            return candidate
+        }
+        let profile = directory(in: "Application Support")
+        let cache = directory(in: "Caches")
+        guard profile != nil || cache != nil else { return nil }
+
+        let appPath = appBundle.resolvingSymlinksInPath().path
+        let normalizedProduct = product.lowercased()
+        let otherOwners = Set(installedApps.compactMap { url -> String? in
+            guard url.resolvingSymlinksInPath().path != appPath, !isInTrash(url), let bundle = Bundle(url: url),
+                  let otherProduct = chromiumDirectory(for: bundle)?.lowercased(),
+                  otherProduct == normalizedProduct || otherProduct.hasPrefix(normalizedProduct + "/")
+                    || normalizedProduct.hasPrefix(otherProduct + "/") else { return nil }
+            return url.deletingPathExtension().lastPathComponent
+        }).sorted()
+        let canPreselectCache = cache.map(hasChromiumCacheLayout) ?? false
+        return ChromiumData(profile: profile, cache: cache, canPreselectCache: canPreselectCache, otherOwners: otherOwners)
+    }
+
+    private static func hasChromiumCacheLayout(_ directory: URL) -> Bool {
+        let manager = FileManager.default
+        let children = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        let sources = [directory] + children.filter { child in
+            let name = child.lastPathComponent
+            return ["Default", "System Profile", "Guest Profile"].contains(name) || name.hasPrefix("Profile ")
+        }
+        guard !sources.contains(where: { source in
+            ["Local State", "Preferences", "History", "Bookmarks"].contains {
+                manager.fileExists(atPath: source.appendingPathComponent($0).path)
+            }
+        }) else { return false }
+        return sources.contains { source in
+            ["Cache", "Code Cache", "GPUCache"].contains {
+                let cache = source.appendingPathComponent($0)
+                return isUnaliased(cache) && (try? cache.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            }
+        }
+    }
 
     private static func matchesPublisher(_ bundle: URL, identifier: String, team: String) -> Bool {
         let expression = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
