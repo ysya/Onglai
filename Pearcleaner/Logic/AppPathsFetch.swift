@@ -183,6 +183,14 @@ class AppPathFinder {
                 darwinCacheDirectory: locations.darwinCacheDirectory,
                 onReadError: recordReadFailure
             ))
+            verified.formUnion(UninstallSupportArtifacts.runtimePaths(
+                bundleIdentifier: identifier,
+                appBundle: appInfo.path,
+                darwinCacheDirectory: locations.darwinCacheDirectory,
+                darwinTempDirectory: locations.darwinTempDirectory,
+                installedApps: installedApps,
+                onReadError: recordReadFailure
+            ))
             if let browser = DeletionSafetyPolicy.chromiumData(
                 appBundle: appInfo.path, userLibrary: userLibrary, installedApps: installedApps, onReadError: recordReadFailure
             ) {

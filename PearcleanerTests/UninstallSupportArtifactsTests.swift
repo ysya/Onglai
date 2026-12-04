@@ -5,6 +5,88 @@ final class UninstallSupportArtifactsTests: XCTestCase {
     private let manager = FileManager.default
     private let identifier = "com.example.Example"
 
+    func testFindsOnlyTheExactDarwinTemporarySavedStateDirectory() throws {
+        let root = temporaryRoot()
+        defer { try? manager.removeItem(at: root) }
+        let temp = root.appendingPathComponent("T")
+        let savedState = temp.appendingPathComponent(identifier + ".savedState")
+        try manager.createDirectory(at: savedState, withIntermediateDirectories: true)
+        try manager.createDirectory(at: temp.appendingPathComponent(identifier), withIntermediateDirectories: true)
+        try manager.createDirectory(at: temp.appendingPathComponent(identifier + ".helper.savedState"), withIntermediateDirectories: true)
+        let aliasedTemp = root.appendingPathComponent("LinkedT")
+        try manager.createSymbolicLink(at: aliasedTemp, withDestinationURL: temp)
+
+        XCTAssertEqual(runtimePaths(temp: temp), [savedState.path])
+        XCTAssertTrue(runtimePaths(temp: aliasedTemp).isEmpty)
+
+        try manager.moveItem(at: savedState, to: root.appendingPathComponent("Outside"))
+        try manager.createSymbolicLink(at: savedState, withDestinationURL: root.appendingPathComponent("Outside"))
+        XCTAssertTrue(runtimePaths(temp: temp).isEmpty)
+    }
+
+    func testFindsOnlyNamespacedDirectHelperCachesWithTheMatchingSigningIdentity() throws {
+        let root = temporaryRoot()
+        defer { try? manager.removeItem(at: root) }
+        let app = root.appendingPathComponent("Example.app")
+        let cache = root.appendingPathComponent("C")
+        _ = try makeBundle(app, executable: "Example", identifier: identifier)
+        let helperCases = [
+            ("Contents/Helpers/Owned.app", identifier + ".owned", identifier + ".owned", "TEAM"),
+            ("Contents/Frameworks/WrongTeam.app", identifier + ".wrongteam", identifier + ".wrongteam", "OTHER"),
+            ("Contents/Helpers/WrongCode.app", identifier + ".wrongcode", identifier + ".othercode", "TEAM"),
+            ("Contents/Helpers/NoTeam.app", identifier + ".noteam", identifier + ".noteam", ""),
+            ("Contents/Helpers/Foreign.app", "org.example.Foreign.helper", "org.example.Foreign.helper", "TEAM"),
+            ("Contents/Resources/Unscoped.app", identifier + ".unscoped", identifier + ".unscoped", "TEAM")
+        ]
+        var signatures = [app.path: (identifier, "TEAM")]
+        for (path, bundleID, codeID, team) in helperCases {
+            let helper = app.appendingPathComponent(path)
+            _ = try makeBundle(helper, executable: "Helper", identifier: bundleID)
+            try manager.createDirectory(at: cache.appendingPathComponent(bundleID), withIntermediateDirectories: true)
+            signatures[helper.path] = (codeID, team)
+        }
+        let owned = cache.appendingPathComponent(identifier + ".owned")
+
+        XCTAssertEqual(runtimePaths(app: app, cache: cache, signatures: signatures), [owned.path])
+        signatures[app.path] = (identifier + ".different", "TEAM")
+        XCTAssertTrue(runtimePaths(app: app, cache: cache, signatures: signatures).isEmpty)
+    }
+
+    func testChecksVersionedFrameworkHelpersAndRejectsClaimsFromOtherInstalledApps() throws {
+        let root = temporaryRoot()
+        defer { try? manager.removeItem(at: root) }
+        let app = root.appendingPathComponent("Stable.app")
+        let other = root.appendingPathComponent("Preview.app")
+        let cache = root.appendingPathComponent("C")
+        let helperID = identifier + ".helper"
+        let outsideID = identifier + ".outside"
+        _ = try makeBundle(app, executable: "Stable", identifier: identifier)
+        _ = try makeBundle(other, executable: "Preview", identifier: identifier + ".Preview")
+        let framework = app.appendingPathComponent("Contents/Frameworks/Chromium Framework.framework")
+        let helper = framework.appendingPathComponent("Versions/123/Helpers/Helper.app")
+        _ = try makeBundle(helper, executable: "Helper", identifier: helperID)
+        try manager.createSymbolicLink(atPath: framework.appendingPathComponent("Versions/Current").path, withDestinationPath: "123")
+        try manager.createSymbolicLink(atPath: framework.appendingPathComponent("Helpers").path, withDestinationPath: "Versions/Current/Helpers")
+        let otherHelper = other.appendingPathComponent("Contents/Frameworks/Chromium Framework.framework/Versions/234/Helpers/Helper.app")
+        _ = try makeBundle(otherHelper, executable: "Helper", identifier: helperID)
+        let outside = root.appendingPathComponent("Outside/Outside Helper.app")
+        _ = try makeBundle(outside, executable: "Outside Helper", identifier: outsideID)
+        let escapingFramework = app.appendingPathComponent("Contents/Frameworks/Escaping.framework")
+        try manager.createDirectory(at: escapingFramework, withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: escapingFramework.appendingPathComponent("Helpers"), withDestinationURL: outside.deletingLastPathComponent())
+        let owned = cache.appendingPathComponent(helperID)
+        try manager.createDirectory(at: owned, withIntermediateDirectories: true)
+        try manager.createDirectory(at: cache.appendingPathComponent(outsideID), withIntermediateDirectories: true)
+        let signatures = [app.path: (identifier, "TEAM"), helper.path: (helperID, "TEAM"), outside.path: (outsideID, "TEAM")]
+
+        XCTAssertEqual(runtimePaths(app: app, cache: cache, installedApps: [app], signatures: signatures), [owned.path])
+        XCTAssertTrue(runtimePaths(app: app, cache: cache, installedApps: [app, other], signatures: signatures).isEmpty)
+
+        let unreadableOwner = root.appendingPathComponent("Unreadable.app")
+        _ = try write("<?xml version=\"1.0\"?><plist>", to: "Contents/Info.plist", in: unreadableOwner)
+        XCTAssertTrue(runtimePaths(app: app, cache: cache, installedApps: [unreadableOwner], signatures: signatures).isEmpty)
+    }
+
     func testFindsOnlyExactPerUserSupportPaths() throws {
         let root = temporaryRoot()
         defer { try? manager.removeItem(at: root) }
@@ -127,6 +209,19 @@ final class UninstallSupportArtifactsTests: XCTestCase {
     private func ownedPaths(in library: URL, localLibrary: URL? = nil, appBundle: URL? = nil, for owner: String? = nil) -> Set<String> {
         let paths = UninstallSupportArtifacts.ownedPaths(
             bundleIdentifier: owner ?? identifier, userLibrary: library, localLibrary: localLibrary, appBundle: appBundle
+        ) { error, path in
+            XCTFail("Unexpected error reading \(path): \(error)")
+        }
+        return Set(paths.map(\.path))
+    }
+
+    private func runtimePaths(
+        app: URL? = nil, cache: URL? = nil, temp: URL? = nil, installedApps: [URL] = [],
+        signatures: [String: (identifier: String, team: String)] = [:]
+    ) -> Set<String> {
+        let paths = UninstallSupportArtifacts.runtimePaths(
+            bundleIdentifier: identifier, appBundle: app, darwinCacheDirectory: cache, darwinTempDirectory: temp,
+            installedApps: installedApps, signingIdentity: { bundle, _ in signatures[bundle.path] }
         ) { error, path in
             XCTFail("Unexpected error reading \(path): \(error)")
         }

@@ -453,7 +453,7 @@ func reversePreloader(
 
 // Load item in Files view
 func showAppInFiles(
-    appInfo: AppInfo, appState: AppState, locations: Locations) {
+    appInfo: AppInfo, appState: AppState, locations: Locations, completion: (() -> Void)? = nil) {
     @AppStorage("settings.interface.animationEnabled") var animationEnabled: Bool = true
     @AppStorage("settings.general.searchSensitivity") var globalSensitivityLevel: SearchSensitivityLevel = .strict
 
@@ -478,7 +478,9 @@ func showAppInFiles(
         }
 
         // Initialize the path finder and execute its search.
-        AppPathFinder(appInfo: appInfo, locations: locations, appState: appState, sensitivityOverride: appState.perAppSensitivity[appInfo.path.path], scanID: scanID).findPaths()
+        AppPathFinder(appInfo: appInfo, locations: locations, appState: appState,
+                      sensitivityOverride: appState.perAppSensitivity[appInfo.path.path], scanID: scanID,
+                      completion: completion).findPaths()
 
         appState.appInfo = appInfo
 

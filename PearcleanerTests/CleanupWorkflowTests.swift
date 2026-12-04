@@ -423,6 +423,59 @@ final class CleanupWorkflowTests: XCTestCase {
         try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"))
     }
 
+    func testUninstallRecheckSkipsASelectedCacheThatDisappearedAfterQuit() throws {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let cache = URL(fileURLWithPath: "/tmp/a-cache")
+        let preferences = URL(fileURLWithPath: "/tmp/preferences")
+        let other = URL(fileURLWithPath: "/tmp/unselected")
+        let preview = UninstallPreviewSnapshot(verified: [app, preferences, cache, other])
+        let current = UninstallPreviewSnapshot(verified: [app, preferences])
+
+        let plan = try XCTUnwrap(preview.movePlan(selected: [app, preferences, cache], current: current, appBundle: app) {
+            $0 == cache ? .missing : .present
+        })
+        XCTAssertEqual(plan.alreadyMissing, [cache])
+        XCTAssertEqual(plan.remaining, [app, preferences])
+    }
+
+    func testUninstallRecheckRequiresReviewForNewPathsAndUnsafeSelectedPaths() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let prefs = URL(fileURLWithPath: "/tmp/preferences")
+        let cache = URL(fileURLWithPath: "/tmp/a-cache")
+        let preview = UninstallPreviewSnapshot(verified: [app, prefs])
+
+        for current in [
+            UninstallPreviewSnapshot(verified: [app, prefs, cache]), // The app wrote a new item on quit.
+            UninstallPreviewSnapshot(verified: [app]),              // The selected file still exists without ownership proof.
+            UninstallPreviewSnapshot(verified: [app, prefs], optional: [prefs]),
+            UninstallPreviewSnapshot(verified: [prefs])            // The app bundle was moved away.
+        ] {
+            XCTAssertNil(preview.movePlan(selected: [app, prefs], current: current, appBundle: app) { _ in .present })
+        }
+        XCTAssertNil(preview.movePlan(selected: [app, prefs], current: preview, appBundle: app) {
+            $0 == prefs ? .unreadable : .present
+        })
+    }
+
+    func testUninstallRefreshPreservesPriorSelectionWithoutSelectingNewFiles() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let profile = URL(fileURLWithPath: "/tmp/profile")
+        let cache = URL(fileURLWithPath: "/tmp/cache")
+        let newFile = URL(fileURLWithPath: "/tmp/new")
+        let preview = UninstallPreviewSnapshot(verified: [app, profile, cache], optional: [profile])
+        let current = UninstallPreviewSnapshot(verified: [app, profile, cache, newFile], optional: [profile, cache])
+
+        XCTAssertEqual(preview.selectionStillApproved([app, profile, cache], current: current), [app, profile])
+    }
+
+    func testUninstallSupplementalSearchSkipsTheSharedTemporaryDirectory() {
+        let locations = Locations()
+        let sharedTemp = URL(fileURLWithPath: "/private/tmp").standardizedFileURL
+
+        XCTAssertFalse(locations.apps.paths.contains { URL(fileURLWithPath: $0).standardizedFileURL.path == sharedTemp.path })
+        XCTAssertTrue(locations.isProtectedFromDeletion(sharedTemp))
+    }
+
     func testUninstallMovesTheAppAfterAllSelectedData() {
         let app = URL(fileURLWithPath: "/Applications/Example.app")
         let cache = URL(fileURLWithPath: "/tmp/example-cache")

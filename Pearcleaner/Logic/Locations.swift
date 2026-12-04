@@ -34,7 +34,7 @@ class Locations: ObservableObject {
     ]
 
     let darwinCacheDirectory: URL?
-    let tempDir: String
+    let darwinTempDirectory: URL?
 
     var apps: Category
     var reverse: Category
@@ -50,7 +50,7 @@ class Locations: ObservableObject {
     init() {
         let (cacheDir, tempDir) = darwinCT()
         self.darwinCacheDirectory = cacheDir.hasPrefix("/") ? URL(fileURLWithPath: cacheDir, isDirectory: true).standardizedFileURL : nil
-        self.tempDir = tempDir
+        self.darwinTempDirectory = tempDir.hasPrefix("/") ? URL(fileURLWithPath: tempDir, isDirectory: true).standardizedFileURL : nil
 
         self.apps = Category(name: "Apps", paths: [
             "\(home)",
@@ -107,7 +107,6 @@ class Locations: ObservableObject {
             "/Library/Preferences",
             "/Library/PrivilegedHelperTools",
             "/private/var/db/receipts",
-            "/private/tmp",
             "/usr/local/bin",
             "/usr/local/etc",
             "/usr/local/opt",
@@ -115,7 +114,7 @@ class Locations: ObservableObject {
             "/usr/local/share",
             "/usr/local/var",
             darwinCacheDirectory?.path ?? cacheDir,
-            tempDir
+            darwinTempDirectory?.path ?? tempDir
         ])
 
         // Snapshot the static scan roots for the deletion safety net before the
@@ -279,6 +278,7 @@ class Locations: ObservableObject {
         protected.formUnion(self.reverse.paths)
         protected.formUnion(Locations.userContentRoots)
         protected.insert(home)
+        protected.insert(URL(fileURLWithPath: "/private/tmp").standardizedFileURL.path)
         self.protectedRoots = protected
     }
 

@@ -11,7 +11,7 @@ import SwiftUI
 
 struct FilesView: View {
     private enum UninstallAttempt {
-        case moved(TrashResult)
+        case moved(TrashResult, alreadyMissing: Set<URL>)
         case couldNotQuit
         case scanChanged
     }
@@ -306,16 +306,15 @@ struct FilesView: View {
         let selectedItems = appState.selectedItems.intersection(appState.verifiedUninstallItems)
         guard !appState.isDeletingFiles, !appState.isScanningApp, !selectedItems.isEmpty else { return }
         let app = appState.appInfo
-        let selectedItemsArray = Array(selectedItems)
-        let verifiedPaths = Set(appState.verifiedUninstallItems.map(\.path))
-        let optionalPaths = Set(appState.optionalUninstallItems.keys.map(\.path))
-        let includesOptionalData = selectedItems.contains { optionalPaths.contains($0.path) }
+        let reviewed = UninstallPreviewSnapshot(verified: appState.verifiedUninstallItems,
+                                                optional: Set(appState.optionalUninstallItems.keys))
+        let includesOptionalData = selectedItems.contains { reviewed.optionalPaths.contains($0.standardizedFileURL.path) }
         let bundle = app.uninstallBundleURL.standardizedFileURL
         let hasExternalComponents = appState.relatedUninstallItems.keys.contains { !$0.path.hasPrefix(bundle.path + "/") }
         let hasRetainedFiles = app.fileSize.keys.contains { !appState.verifiedUninstallItems.contains($0) }
         var message = hasHiddenSelection
-            ? String(localized: "Move \(selectedItemsArray.count) selected items to Trash? This includes selected items hidden by the search filter.")
-            : String(localized: "Move \(selectedItemsArray.count) selected items to Trash?")
+            ? String(localized: "Move \(selectedItems.count) selected items to Trash? This includes selected items hidden by the search filter.")
+            : String(localized: "Move \(selectedItems.count) selected items to Trash?")
         if hasRetainedFiles {
             message += "\n\n" + String(localized: "Shared files and files with unverified ownership are kept.")
         }
@@ -344,16 +343,23 @@ struct FilesView: View {
                     let finder = AppPathFinder(appInfo: app, locations: locations)
                     let attempt = await Task.detached(priority: .userInitiated) { () -> UninstallAttempt in
                         guard quitAppForUninstall(app) else { return .couldNotQuit }
-                        guard Set(finder.findPathsCLI(includeOptional: true).map(\.path)) == verifiedPaths,
-                              Set(finder.optionalUninstallItems.keys.map(\.path)) == optionalPaths else { return .scanChanged }
-                        return .moved(FileManagerUndo.shared.deleteFilesWithResult(
-                            at: selectedItemsArray, bundleName: app.appName, appBundleToMoveLast: app.uninstallBundleURL
-                        ))
+                        let verified = finder.findPathsCLI(includeOptional: true)
+                        let current = UninstallPreviewSnapshot(verified: verified, optional: Set(finder.optionalUninstallItems.keys))
+                        guard let plan = reviewed.movePlan(selected: selectedItems, current: current, appBundle: bundle) else {
+                            return .scanChanged
+                        }
+                        let result = plan.remaining.isEmpty
+                            ? TrashResult(moved: [], failed: [])
+                            : FileManagerUndo.shared.deleteFilesWithResult(at: Array(plan.remaining), bundleName: app.appName,
+                                                                           appBundleToMoveLast: bundle)
+                        return .moved(result, alreadyMissing: plan.alreadyMissing)
                     }.value
                     let result: TrashResult
+                    let alreadyMissing: Set<URL>
                     switch attempt {
-                    case .moved(let trashResult):
+                    case .moved(let trashResult, let missing):
                         result = trashResult
+                        alreadyMissing = missing
                     case .couldNotQuit:
                         showCustomAlert(
                             title: String(localized: "Could Not Uninstall"),
@@ -363,18 +369,26 @@ struct FilesView: View {
                         return
                     case .scanChanged:
                         appState.isDeletingFiles = false
-                        refreshFiles()
-                        showCustomAlert(
-                            title: String(localized: "Uninstall List Changed"),
-                            message: String(localized: "Review the refreshed list before moving files to Trash."),
-                            style: .informational
-                        )
+                        showAppInFiles(appInfo: app, appState: appState, locations: locations) {
+                            let refreshed = UninstallPreviewSnapshot(verified: appState.verifiedUninstallItems,
+                                                                     optional: Set(appState.optionalUninstallItems.keys))
+                            let approved = reviewed.selectionStillApproved(selectedItems, current: refreshed)
+                            let approvedPaths = Set(approved.map { $0.standardizedFileURL.path })
+                            appState.selectedItems = appState.verifiedUninstallItems.filter {
+                                approvedPaths.contains($0.standardizedFileURL.path)
+                            }
+                            showCustomAlert(
+                                title: String(localized: "Uninstall List Changed"),
+                                message: String(localized: "Review the refreshed list before moving files to Trash."),
+                                style: .informational
+                            )
+                        }
                         return
                     }
-                    let appWasRemoved = appState.applyTrashResult(result)
+                    let appWasRemoved = appState.applyTrashResult(result, alreadyMissing: alreadyMissing)
                     updateSortedFiles()
                     GlobalConsoleManager.shared.appendOutput(
-                        "Moved \(result.moved.count) item(s) to Trash; \(result.failed.count) failed.\n",
+                        "Moved \(result.moved.count) item(s) to Trash; \(result.failed.count) failed; \(alreadyMissing.count) already absent.\n",
                         source: CurrentPage.applications.title
                     )
                     guard result.failed.isEmpty else { return }

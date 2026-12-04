@@ -1,6 +1,49 @@
 import Foundation
 import Security
 
+struct UninstallPreviewSnapshot {
+    let verifiedPaths: Set<String>
+    let optionalPaths: Set<String>
+
+    init(verified: Set<URL>, optional: Set<URL> = []) {
+        verifiedPaths = Set(verified.map { $0.standardizedFileURL.path })
+        optionalPaths = Set(optional.map { $0.standardizedFileURL.path })
+    }
+
+    func selectionStillApproved(_ selected: Set<URL>, current: Self) -> Set<URL> {
+        selected.filter { url in
+            let path = url.standardizedFileURL.path
+            return verifiedPaths.contains(path) && current.verifiedPaths.contains(path)
+                && (!current.optionalPaths.contains(path) || optionalPaths.contains(path))
+        }
+    }
+
+    func movePlan(
+        selected: Set<URL>, current: Self, appBundle: URL, status: (URL) -> FileSystemItemStatus = fileSystemItemStatus(at:)
+    ) -> (remaining: Set<URL>, alreadyMissing: Set<URL>)? {
+        let bundlePath = appBundle.standardizedFileURL.path
+        guard current.verifiedPaths.isSubset(of: verifiedPaths),
+              !verifiedPaths.contains(bundlePath) || (current.verifiedPaths.contains(bundlePath) && status(appBundle) == .present) else {
+            return nil
+        }
+        let approved = selectionStillApproved(selected, current: current)
+        var remaining = Set<URL>()
+        var alreadyMissing = Set<URL>()
+        for url in selected {
+            guard verifiedPaths.contains(url.standardizedFileURL.path) else { return nil }
+            switch status(url) {
+            case .missing:
+                alreadyMissing.insert(url)
+            case .present where approved.contains(url):
+                remaining.insert(url)
+            case .present, .unreadable:
+                return nil
+            }
+        }
+        return (remaining, alreadyMissing)
+    }
+}
+
 enum DeletionSafetyPolicy {
     static func isInTrash(_ url: URL) -> Bool {
         url.pathComponents.contains(".Trash") || url.pathComponents.contains(".Trashes")

@@ -60,18 +60,19 @@ class AppState: ObservableObject {
     private var pendingBundleSizes = Set<URL>()
 
     @discardableResult
-    func applyTrashResult(_ result: TrashResult) -> Bool {
-        appInfo.fileSize = appInfo.fileSize.filter { !result.moved.contains($0.key) }
-        appInfo.fileIcon = appInfo.fileIcon.filter { !result.moved.contains($0.key) }
+    func applyTrashResult(_ result: TrashResult, alreadyMissing: Set<URL> = []) -> Bool {
+        let removed = result.moved.union(alreadyMissing)
+        appInfo.fileSize = appInfo.fileSize.filter { !removed.contains($0.key) }
+        appInfo.fileIcon = appInfo.fileIcon.filter { !removed.contains($0.key) }
         selectedItems = result.failed
-        verifiedUninstallItems.subtract(result.moved)
-        optionalUninstallItems = optionalUninstallItems.filter { !result.moved.contains($0.key) }
+        verifiedUninstallItems.subtract(removed)
+        optionalUninstallItems = optionalUninstallItems.filter { !removed.contains($0.key) }
         let appBundlePath = appInfo.uninstallBundleURL.standardizedFileURL.path
         let appWasRemoved = result.moved.contains { $0.standardizedFileURL.path == appBundlePath }
         if appWasRemoved {
             sortedApps.removeAll { $0.path == appInfo.path }
         }
-        deletionResult = result
+        deletionResult = result.moved.isEmpty && result.failed.isEmpty ? nil : result
         return appWasRemoved
     }
 
