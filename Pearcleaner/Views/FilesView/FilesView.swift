@@ -13,7 +13,7 @@ struct FilesView: View {
     private enum UninstallAttempt {
         case moved(TrashResult, alreadyMissing: Set<URL>)
         case couldNotQuit
-        case scanChanged
+        case needsReview(UninstallPreviewSnapshot.Review)
     }
 
     @EnvironmentObject var appState: AppState
@@ -40,6 +40,7 @@ struct FilesView: View {
     @AppStorage("settings.general.searchSensitivity") private var globalSensitivityLevel: SearchSensitivityLevel = .strict
     @ObservedObject private var consoleManager = GlobalConsoleManager.shared
     @State private var permissionsSheetWindow: NSWindow?
+    @State private var uninstallReview: UninstallPreviewSnapshot.Review?
     @ObservedObject private var permissionManager = PermissionManagerLocal.shared
 
     var body: some View {
@@ -69,6 +70,9 @@ struct FilesView: View {
                 if permissionManager.shouldShowPermissionWarning || !appState.appScanUnreadablePaths.isEmpty {
                     scanCoverageNotice
                 }
+                if let uninstallReview {
+                    uninstallReviewNotice(uninstallReview)
+                }
 
                 ZStack {
 
@@ -97,6 +101,9 @@ struct FilesView: View {
 
             }
 
+        }
+        .onChange(of: appState.isScanningApp) { isScanning in
+            if isScanning { uninstallReview = nil }
         }
         .sheet(
             isPresented: $showAlert,
@@ -301,6 +308,38 @@ struct FilesView: View {
         .disabled(appState.isDeletingFiles)
     }
 
+    private func uninstallReviewNotice(_ review: UninstallPreviewSnapshot.Review) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Review changes before moving to Trash", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+            if !review.newPaths.isEmpty {
+                reviewPaths(review.newPaths, label: "\(review.newPaths.count) new app files were left unchecked")
+            }
+            if !review.changedPaths.isEmpty {
+                reviewPaths(review.changedPaths, label: "\(review.changedPaths.count) items could no longer be verified and were unchecked")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+        .padding(.horizontal, 20)
+    }
+
+    private func reviewPaths(_ paths: Set<String>, label: LocalizedStringKey) -> some View {
+        DisclosureGroup(label) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(paths.sorted(), id: \.self) { path in
+                        Text(path).font(.caption).textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 100)
+        }
+        .font(.callout)
+    }
+
     // Apply only confirmed moves, keeping failures selected for a retry.
     private func handleUninstallAction(hasHiddenSelection: Bool) {
         let selectedItems = appState.selectedItems.intersection(appState.verifiedUninstallItems)
@@ -332,27 +371,31 @@ struct FilesView: View {
             okText: "Move to Trash",
             style: .warning,
             onOk: {
-                appState.isDeletingFiles = true
+                appState.uninstallPhase = .quitting
                 appState.deletionResult = nil
+                uninstallReview = nil
                 Task {
                     sendStopNotificationFW()
                     defer {
                         sendStartNotificationFW()
-                        appState.isDeletingFiles = false
+                        appState.uninstallPhase = nil
                     }
                     let finder = AppPathFinder(appInfo: app, locations: locations)
                     let attempt = await Task.detached(priority: .userInitiated) { () -> UninstallAttempt in
                         guard quitAppForUninstall(app) else { return .couldNotQuit }
+                        await MainActor.run { appState.uninstallPhase = .checking }
                         let verified = finder.findPathsCLI(includeOptional: true)
                         let current = UninstallPreviewSnapshot(verified: verified, optional: Set(finder.optionalUninstallItems.keys))
-                        guard let plan = reviewed.movePlan(selected: selectedItems, current: current, appBundle: bundle) else {
-                            return .scanChanged
+                        switch reviewed.recheck(selected: selectedItems, current: current, appBundle: bundle) {
+                        case .needsReview(let review):
+                            return .needsReview(review)
+                        case .ready(let remaining, let alreadyMissing):
+                            guard !remaining.isEmpty else { return .moved(TrashResult(moved: [], failed: []), alreadyMissing: alreadyMissing) }
+                            await MainActor.run { appState.uninstallPhase = .moving }
+                            let result = FileManagerUndo.shared.deleteFilesWithResult(at: Array(remaining), bundleName: app.appName,
+                                                                                      appBundleToMoveLast: bundle)
+                            return .moved(result, alreadyMissing: alreadyMissing)
                         }
-                        let result = plan.remaining.isEmpty
-                            ? TrashResult(moved: [], failed: [])
-                            : FileManagerUndo.shared.deleteFilesWithResult(at: Array(plan.remaining), bundleName: app.appName,
-                                                                           appBundleToMoveLast: bundle)
-                        return .moved(result, alreadyMissing: plan.alreadyMissing)
                     }.value
                     let result: TrashResult
                     let alreadyMissing: Set<URL>
@@ -367,21 +410,17 @@ struct FilesView: View {
                             style: .warning
                         )
                         return
-                    case .scanChanged:
-                        appState.isDeletingFiles = false
+                    case .needsReview(let review):
+                        appState.uninstallPhase = nil
                         showAppInFiles(appInfo: app, appState: appState, locations: locations) {
                             let refreshed = UninstallPreviewSnapshot(verified: appState.verifiedUninstallItems,
                                                                      optional: Set(appState.optionalUninstallItems.keys))
                             let approved = reviewed.selectionStillApproved(selectedItems, current: refreshed)
-                            let approvedPaths = Set(approved.map { $0.standardizedFileURL.path })
+                            let approvedPaths = Set(approved.map { $0.standardizedFileURL.path }).subtracting(review.changedPaths)
                             appState.selectedItems = appState.verifiedUninstallItems.filter {
                                 approvedPaths.contains($0.standardizedFileURL.path)
                             }
-                            showCustomAlert(
-                                title: String(localized: "Uninstall List Changed"),
-                                message: String(localized: "Review the refreshed list before moving files to Trash."),
-                                style: .informational
-                            )
+                            uninstallReview = review
                         }
                         return
                     }

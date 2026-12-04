@@ -338,13 +338,21 @@ struct FileListView: View {
                                         Image(systemName: "trash")
                                     }
                                 }
-                                .disabled(selectedFileItemsLocal.isEmpty || appState.isDeletingFiles)
+                                .disabled(selectedFileItemsLocal.isEmpty)
                                 .buttonStyle(ControlGroupButtonStyle(
                                     foregroundColor: ThemeColors.shared(for: colorScheme).accent,
                                     shape: Capsule(style: .continuous),
                                     level: .primary,
                                     skipControlGroup: true
                                 ))
+                            }
+                            .opacity(appState.isDeletingFiles ? 0 : 1)
+                            .accessibilityHidden(appState.isDeletingFiles)
+                            .allowsHitTesting(!appState.isDeletingFiles)
+                            .overlay {
+                                if let phase = appState.uninstallPhase {
+                                    uninstallProgress(phase)
+                                }
                             }
                             .controlGroup(Capsule(style: .continuous), level: .primary)
 
@@ -385,6 +393,26 @@ struct FileListView: View {
         }
         .disabled(appState.isDeletingFiles)
 
+    }
+
+    private func uninstallProgress(_ phase: AppState.UninstallPhase) -> some View {
+        let title: LocalizedStringKey
+        switch phase {
+        case .quitting: title = "Quitting app…"
+        case .checking: title = "Verifying selected files…"
+        case .moving: title = "Moving files to Trash…"
+        }
+        return HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .combine)
     }
 
     // Helper function to create binding for individual files

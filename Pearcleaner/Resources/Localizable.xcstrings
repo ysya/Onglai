@@ -845,24 +845,35 @@
         }
       }
     },
-    "Uninstall List Changed" : {
+    "Review changes before moving to Trash" : {
       "extractionState" : "manual",
       "localizations" : {
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "解除安裝清單已變更"
+            "value" : "移到垃圾桶前，請確認以下變更"
           }
         }
       }
     },
-    "Review the refreshed list before moving files to Trash." : {
+    "%lld new app files were left unchecked" : {
       "extractionState" : "manual",
       "localizations" : {
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請先確認重新掃描後的清單，再將檔案移到垃圾桶。"
+            "value" : "找到 %lld 個新的應用程式檔案，目前未勾選"
+          }
+        }
+      }
+    },
+    "%lld items could no longer be verified and were unchecked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個項目無法再次確認，已取消勾選"
           }
         }
       }
@@ -911,13 +922,35 @@
         }
       }
     },
-    "Moving selected files to Trash…" : {
+    "Quitting app…" : {
       "extractionState" : "manual",
       "localizations" : {
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在將選取的檔案移到垃圾桶…"
+            "value" : "正在結束應用程式…"
+          }
+        }
+      }
+    },
+    "Verifying selected files…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在確認所選檔案…"
+          }
+        }
+      }
+    },
+    "Moving files to Trash…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在將檔案移到垃圾桶…"
           }
         }
       }

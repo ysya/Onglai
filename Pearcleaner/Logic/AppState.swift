@@ -53,7 +53,12 @@ class AppState: ObservableObject {
     @Published var appScanFoundCount = 0
     @Published var appScanUnreadablePaths: [String] = []
     @Published var appScanCanceled = false
-    @Published var isDeletingFiles = false
+    enum UninstallPhase {
+        case quitting, checking, moving
+    }
+
+    @Published var uninstallPhase: UninstallPhase?
+    var isDeletingFiles: Bool { uninstallPhase != nil }
     @Published var deletionResult: TrashResult?
     let appScanCoordinator = AppScanCoordinator()
     var appLoadID = UUID()

@@ -2,6 +2,16 @@ import Foundation
 import Security
 
 struct UninstallPreviewSnapshot {
+    struct Review {
+        let newPaths: Set<String>
+        let changedPaths: Set<String>
+    }
+
+    enum Recheck {
+        case ready(remaining: Set<URL>, alreadyMissing: Set<URL>)
+        case needsReview(Review)
+    }
+
     let verifiedPaths: Set<String>
     let optionalPaths: Set<String>
 
@@ -18,29 +28,44 @@ struct UninstallPreviewSnapshot {
         }
     }
 
-    func movePlan(
+    func recheck(
         selected: Set<URL>, current: Self, appBundle: URL, status: (URL) -> FileSystemItemStatus = fileSystemItemStatus(at:)
-    ) -> (remaining: Set<URL>, alreadyMissing: Set<URL>)? {
+    ) -> Recheck {
         let bundlePath = appBundle.standardizedFileURL.path
-        guard current.verifiedPaths.isSubset(of: verifiedPaths),
-              !verifiedPaths.contains(bundlePath) || (current.verifiedPaths.contains(bundlePath) && status(appBundle) == .present) else {
-            return nil
+        var changedPaths = Set<String>()
+        if verifiedPaths.contains(bundlePath),
+           !current.verifiedPaths.contains(bundlePath) || status(appBundle) != .present {
+            changedPaths.insert(bundlePath)
         }
         let approved = selectionStillApproved(selected, current: current)
         var remaining = Set<URL>()
         var alreadyMissing = Set<URL>()
         for url in selected {
-            guard verifiedPaths.contains(url.standardizedFileURL.path) else { return nil }
+            let path = url.standardizedFileURL.path
+            guard verifiedPaths.contains(path) else {
+                changedPaths.insert(path)
+                continue
+            }
             switch status(url) {
             case .missing:
                 alreadyMissing.insert(url)
             case .present where approved.contains(url):
                 remaining.insert(url)
             case .present, .unreadable:
-                return nil
+                changedPaths.insert(path)
             }
         }
-        return (remaining, alreadyMissing)
+
+        // Leaving new app-owned data behind matters when removing the app itself.
+        let newPaths: Set<String> = remaining.contains { $0.standardizedFileURL.path == bundlePath }
+            ? current.verifiedPaths.subtracting(verifiedPaths).subtracting(current.optionalPaths).filter {
+                status(URL(fileURLWithPath: $0)) != .missing
+            }
+            : []
+        if !changedPaths.isEmpty || !newPaths.isEmpty {
+            return .needsReview(Review(newPaths: newPaths, changedPaths: changedPaths))
+        }
+        return .ready(remaining: remaining, alreadyMissing: alreadyMissing)
     }
 }
 

@@ -379,41 +379,6 @@ struct MainWindow: View {
 
     @ViewBuilder
     private var applicationsView: some View {
-        VStack(spacing: 0) {
-            if appState.isDeletingFiles {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text("Moving selected files to Trash…")
-                    Spacer()
-                }
-                .padding()
-                Divider()
-            }
-            if let result = appState.deletionResult {
-                HStack(spacing: 12) {
-                    Image(systemName: result.failed.isEmpty ? "checkmark.circle" : "exclamationmark.triangle")
-                        .foregroundStyle(result.failed.isEmpty ? .green : .orange)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(result.moved.count) items moved to Trash")
-                        if !result.failed.isEmpty {
-                            Text("\(result.failed.count) items could not be moved. Review the remaining files and try again.")
-                                .font(.caption)
-                        }
-                    }
-                    Spacer()
-                    if !result.moved.isEmpty {
-                        Button("Restore Files…") { appState.showDeleteHistory = true }
-                    }
-                    Button {
-                        appState.deletionResult = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Dismiss result")
-                }
-                .padding()
-                Divider()
-            }
         HStack(alignment: .center, spacing: 0) {
 
             // App List
@@ -443,7 +408,38 @@ struct MainWindow: View {
                 }
                 .zIndex(2)
         }
+        .overlay(alignment: .topTrailing) {
+            if let result = appState.deletionResult {
+                deletionResultNotice(result)
+                    .padding(12)
+            }
         }
+    }
+
+    private func deletionResultNotice(_ result: TrashResult) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: result.failed.isEmpty ? "checkmark.circle" : "exclamationmark.triangle")
+                .foregroundStyle(result.failed.isEmpty ? .green : .orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(result.moved.count) items moved to Trash")
+                if !result.failed.isEmpty {
+                    Text("\(result.failed.count) items could not be moved. Review the remaining files and try again.")
+                        .font(.caption)
+                        .frame(maxWidth: 250, alignment: .leading)
+                }
+            }
+            if !result.moved.isEmpty {
+                Button("Restore Files…") { appState.showDeleteHistory = true }
+            }
+            Button {
+                appState.deletionResult = nil
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .accessibilityLabel("Dismiss result")
+        }
+        .padding(12)
+        .controlGroup()
     }
 
 }

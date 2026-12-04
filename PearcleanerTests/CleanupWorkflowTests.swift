@@ -423,7 +423,7 @@ final class CleanupWorkflowTests: XCTestCase {
         try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"))
     }
 
-    func testUninstallRecheckSkipsASelectedCacheThatDisappearedAfterQuit() throws {
+    func testUninstallRecheckSkipsASelectedCacheThatDisappearedAfterQuit() {
         let app = URL(fileURLWithPath: "/Applications/Example.app")
         let cache = URL(fileURLWithPath: "/tmp/a-cache")
         let preferences = URL(fileURLWithPath: "/tmp/preferences")
@@ -431,11 +431,12 @@ final class CleanupWorkflowTests: XCTestCase {
         let preview = UninstallPreviewSnapshot(verified: [app, preferences, cache, other])
         let current = UninstallPreviewSnapshot(verified: [app, preferences])
 
-        let plan = try XCTUnwrap(preview.movePlan(selected: [app, preferences, cache], current: current, appBundle: app) {
+        let recheck = preview.recheck(selected: [app, preferences, cache], current: current, appBundle: app) {
             $0 == cache ? .missing : .present
-        })
-        XCTAssertEqual(plan.alreadyMissing, [cache])
-        XCTAssertEqual(plan.remaining, [app, preferences])
+        }
+        guard case let .ready(remaining, alreadyMissing) = recheck else { return XCTFail("Expected a move plan") }
+        XCTAssertEqual(alreadyMissing, [cache])
+        XCTAssertEqual(remaining, [app, preferences])
     }
 
     func testUninstallRecheckRequiresReviewForNewPathsAndUnsafeSelectedPaths() {
@@ -444,17 +445,67 @@ final class CleanupWorkflowTests: XCTestCase {
         let cache = URL(fileURLWithPath: "/tmp/a-cache")
         let preview = UninstallPreviewSnapshot(verified: [app, prefs])
 
-        for current in [
-            UninstallPreviewSnapshot(verified: [app, prefs, cache]), // The app wrote a new item on quit.
-            UninstallPreviewSnapshot(verified: [app]),              // The selected file still exists without ownership proof.
-            UninstallPreviewSnapshot(verified: [app, prefs], optional: [prefs]),
-            UninstallPreviewSnapshot(verified: [prefs])            // The app bundle was moved away.
+        let withNewCache = UninstallPreviewSnapshot(verified: [app, prefs, cache])
+        guard case let .needsReview(addition) = preview.recheck(
+            selected: [app, prefs], current: withNewCache, appBundle: app, status: { _ in .present }
+        ) else { return XCTFail("Expected a review for the new cache") }
+        XCTAssertEqual(addition.newPaths, [cache.path])
+        XCTAssertTrue(addition.changedPaths.isEmpty)
+
+        for (current, changedPath) in [
+            (UninstallPreviewSnapshot(verified: [app]), prefs),
+            (UninstallPreviewSnapshot(verified: [app, prefs], optional: [prefs]), prefs),
+            (UninstallPreviewSnapshot(verified: [prefs]), app)
         ] {
-            XCTAssertNil(preview.movePlan(selected: [app, prefs], current: current, appBundle: app) { _ in .present })
+            guard case let .needsReview(review) = preview.recheck(
+                selected: [app, prefs], current: current, appBundle: app, status: { _ in .present }
+            ) else { return XCTFail("Expected a review for the changed item") }
+            XCTAssertEqual(review.changedPaths, [changedPath.path])
+            XCTAssertTrue(review.newPaths.isEmpty)
         }
-        XCTAssertNil(preview.movePlan(selected: [app, prefs], current: preview, appBundle: app) {
+        let unreadable = preview.recheck(selected: [app, prefs], current: preview, appBundle: app) {
             $0 == prefs ? .unreadable : .present
-        })
+        }
+        guard case let .needsReview(review) = unreadable else { return XCTFail("Expected a review for the unreadable item") }
+        XCTAssertEqual(review.changedPaths, [prefs.path])
+    }
+
+    func testUninstallRecheckIgnoresNewOptInData() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let cache = URL(fileURLWithPath: "/tmp/cache")
+        let profile = URL(fileURLWithPath: "/tmp/profile")
+        let preview = UninstallPreviewSnapshot(verified: [app, cache])
+        let current = UninstallPreviewSnapshot(verified: [app, cache, profile], optional: [profile])
+
+        let recheck = preview.recheck(selected: [app, cache], current: current, appBundle: app) { _ in .present }
+        guard case let .ready(remaining, _) = recheck else { return XCTFail("Expected a move plan") }
+        XCTAssertEqual(remaining, [app, cache])
+    }
+
+    func testUninstallRecheckIgnoresNewFilesOutsideADataOnlySelection() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let cache = URL(fileURLWithPath: "/tmp/cache")
+        let log = URL(fileURLWithPath: "/tmp/log")
+        let preview = UninstallPreviewSnapshot(verified: [app, cache])
+        let current = UninstallPreviewSnapshot(verified: [app, cache, log])
+
+        let recheck = preview.recheck(selected: [cache], current: current, appBundle: app) { _ in .present }
+        guard case let .ready(remaining, _) = recheck else { return XCTFail("Expected a move plan") }
+        XCTAssertEqual(remaining, [cache])
+    }
+
+    func testUninstallRecheckIgnoresNewFilesThatAlreadyDisappeared() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let temporaryFile = URL(fileURLWithPath: "/tmp/transient")
+        let preview = UninstallPreviewSnapshot(verified: [app])
+        let current = UninstallPreviewSnapshot(verified: [app, temporaryFile])
+
+        let recheck = preview.recheck(selected: [app], current: current, appBundle: app) {
+            $0 == temporaryFile ? .missing : .present
+        }
+        guard case let .ready(remaining, alreadyMissing) = recheck else { return XCTFail("Expected a move plan") }
+        XCTAssertEqual(remaining, [app])
+        XCTAssertTrue(alreadyMissing.isEmpty)
     }
 
     func testUninstallRefreshPreservesPriorSelectionWithoutSelectingNewFiles() {
