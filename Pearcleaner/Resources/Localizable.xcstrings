@@ -603,6 +603,17 @@
         }
       }
     },
+    "App data kept unless selected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "應用程式資料，勾選後才移除"
+          }
+        }
+      }
+    },
     "Browser profile may contain bookmarks, history, and extensions." : {
       "extractionState" : "manual",
       "localizations" : {

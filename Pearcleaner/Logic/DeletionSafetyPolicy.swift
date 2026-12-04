@@ -344,6 +344,7 @@ enum DeletionSafetyPolicy {
     struct ChromiumData {
         let profile: URL?
         let cache: URL?
+        let cacheContainer: URL?
         let canPreselectCache: Bool
         let otherOwners: [String]
     }
@@ -404,8 +405,14 @@ enum DeletionSafetyPolicy {
             }
         }
         let profile = directory(in: "Application Support", product: product)
-        let cache = directory(in: "Caches", product: published?.cache ?? product)
-        guard profile != nil || cache != nil else { return nil }
+        let cacheProduct = published?.cache ?? product
+        let cache = directory(in: "Caches", product: cacheProduct)
+        let cacheContainer = cacheProduct.hasPrefix(product + "/")
+            ? directory(in: "Caches", product: product).flatMap {
+                self.chromiumCacheContainer($0, verifiedCache: cache, onReadError: onReadError)
+            }
+            : nil
+        guard profile != nil || cache != nil || cacheContainer != nil else { return nil }
 
         let appPath = appBundle.resolvingSymlinksInPath().path
         let normalizedProduct = product.lowercased()
@@ -416,8 +423,27 @@ enum DeletionSafetyPolicy {
                     || normalizedProduct.hasPrefix(otherProduct + "/") else { return nil }
             return url.deletingPathExtension().lastPathComponent
         }).sorted()
-        let canPreselectCache = cache.map(hasChromiumCacheLayout) ?? false
-        return ChromiumData(profile: profile, cache: cache, canPreselectCache: canPreselectCache, otherOwners: otherOwners)
+        let canPreselectCache = cache.map(hasChromiumCacheLayout) ?? (cacheContainer != nil)
+        return ChromiumData(profile: profile, cache: cache, cacheContainer: cacheContainer,
+                            canPreselectCache: canPreselectCache, otherOwners: otherOwners)
+    }
+
+    // A publisher-declared wrapper is removable only if every entry is already accounted for.
+    static func chromiumCacheContainer(
+        _ container: URL, verifiedCache: URL?, onReadError: (Error, String) -> Void = { _, _ in }
+    ) -> URL? {
+        guard isUnaliased(container) else { return nil }
+        do {
+            let children = try FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)
+            if children.isEmpty { return container }
+            if let verifiedCache, children.count == 1, children[0].standardizedFileURL.path == verifiedCache.standardizedFileURL.path,
+               isUnaliased(verifiedCache) {
+                return container
+            }
+        } catch {
+            if !isMissingFileError(error) { onReadError(error, container.path) }
+        }
+        return nil
     }
 
     private static func hasChromiumCacheLayout(_ directory: URL) -> Bool {

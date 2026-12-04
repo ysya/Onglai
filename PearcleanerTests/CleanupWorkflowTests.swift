@@ -122,6 +122,40 @@ final class CleanupWorkflowTests: XCTestCase {
         XCTAssertTrue(mixedCache?.canPreselectCache == false)
     }
 
+    func testChromiumCacheContainerRequiresAllChildrenToBeVerified() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let container = root.appendingPathComponent("Crest")
+        let cache = container.appendingPathComponent("Chromium")
+        try manager.createDirectory(at: container, withIntermediateDirectories: true)
+        XCTAssertEqual(DeletionSafetyPolicy.chromiumCacheContainer(container, verifiedCache: nil)?.path, container.path)
+
+        try manager.createDirectory(at: cache, withIntermediateDirectories: false)
+        XCTAssertNil(DeletionSafetyPolicy.chromiumCacheContainer(container, verifiedCache: nil))
+        XCTAssertEqual(DeletionSafetyPolicy.chromiumCacheContainer(container, verifiedCache: cache)?.path, container.path)
+
+        try Data().write(to: container.appendingPathComponent(".unknown"))
+        XCTAssertNil(DeletionSafetyPolicy.chromiumCacheContainer(container, verifiedCache: cache))
+    }
+
+    func testChromiumCacheContainerDoesNotFollowSymlinks() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let external = root.appendingPathComponent("External")
+        let container = root.appendingPathComponent("Crest")
+        let cache = container.appendingPathComponent("Chromium")
+        try manager.createDirectory(at: external, withIntermediateDirectories: true)
+        try manager.createDirectory(at: container, withIntermediateDirectories: false)
+        try manager.createSymbolicLink(at: cache, withDestinationURL: external)
+        XCTAssertNil(DeletionSafetyPolicy.chromiumCacheContainer(container, verifiedCache: cache))
+
+        let alias = root.appendingPathComponent("Alias")
+        try manager.createSymbolicLink(at: alias, withDestinationURL: external)
+        XCTAssertNil(DeletionSafetyPolicy.chromiumCacheContainer(alias, verifiedCache: nil))
+    }
+
     func testBulkSelectionRequiresAnIndividualSelectionForPersonalData() {
         let profile = URL(fileURLWithPath: "/tmp/Profile")
         let cache = URL(fileURLWithPath: "/tmp/Cache")

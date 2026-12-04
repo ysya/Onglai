@@ -199,7 +199,12 @@ class AppPathFinder {
                         verified.insert(profile)
                         optionalUninstallItems[profile] = String(localized: "Browser profile may contain bookmarks, history, and extensions.")
                     }
-                    if let cache = browser.cache {
+                    var caches = [browser.cache].compactMap { $0 }
+                    if let container = browser.cacheContainer,
+                       browser.cache.map({ !eligibleUninstallPaths([$0]).isEmpty }) ?? true {
+                        caches.append(container)
+                    }
+                    for cache in caches {
                         verified.insert(cache)
                         if !browser.canPreselectCache {
                             optionalUninstallItems[cache] = String(localized: "Review this browser cache before selecting it.")
@@ -207,7 +212,7 @@ class AppPathFinder {
                     }
                 } else {
                     let owners = browser.otherOwners.joined(separator: ", ")
-                    for path in [browser.profile, browser.cache].compactMap({ $0 }) {
+                    for path in [browser.profile, browser.cache, browser.cacheContainer].compactMap({ $0 }) {
                         verified.remove(path)
                         relatedUninstallItems[path] = String(localized: "Browser data also used by \(owners).")
                     }
@@ -731,10 +736,10 @@ class AppPathFinder {
         }
     }
 
-    private func filterCollection(_ candidates: [URL]) -> [URL] {
+    private func eligibleUninstallPaths(_ candidates: [URL]) -> [URL] {
         let excludedPaths = handleOutliers(include: false).map { $0.standardizedFileURL.path }
         let userExclusions = formattedAppExclusionList
-        let eligible = candidates.filter { url in
+        return candidates.filter { url in
             let path = url.standardizedFileURL.path
             let formatted = path.pearFormat()
             return !excludedPaths.contains { path == $0 || path.hasPrefix($0 + "/") }
@@ -745,9 +750,12 @@ class AppPathFinder {
                     entitlementIdentifiers: containerIdentifiers
                 )
         }
+    }
 
-        return DeletionSafetyPolicy.uninstallCandidates(
-            eligible, appBundle: appInfo.uninstallBundleURL, ownedFiles: ownedFiles, relatedFiles: Set(relatedUninstallItems.keys)
+    private func filterCollection(_ candidates: [URL]) -> [URL] {
+        DeletionSafetyPolicy.uninstallCandidates(
+            eligibleUninstallPaths(candidates), appBundle: appInfo.uninstallBundleURL,
+            ownedFiles: ownedFiles, relatedFiles: Set(relatedUninstallItems.keys)
         )
     }
 

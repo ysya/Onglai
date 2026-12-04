@@ -87,13 +87,17 @@ struct FileListView: View {
 
     private var filteredFiles: [URL] { searchResults.filter(appState.verifiedUninstallItems.contains) }
 
+    private var optionalFiles: [URL] { filteredFiles.filter { appState.optionalUninstallItems[$0] != nil } }
+
+    private var regularFiles: [URL] { filteredFiles.filter { appState.optionalUninstallItems[$0] == nil } }
+
     private var possibleMatches: [URL] { searchResults.filter { !appState.verifiedUninstallItems.contains($0) } }
 
     // Categorized files grouped by category
     var categorizedFiles: [GroupedFiles] {
         // Group files by category
         var grouped: [FileCategory: [URL]] = [:]
-        for file in filteredFiles {
+        for file in regularFiles {
             let category = categorizeFile(file, darwinCacheDirectory: locations.darwinCacheDirectory)
             grouped[category, default: []].append(file)
         }
@@ -104,16 +108,15 @@ struct FileListView: View {
                 sum + (appState.appInfo.fileSize[url] ?? 0)
             }
 
-            let selectable = files.filter { appState.verifiedUninstallItems.contains($0) && appState.optionalUninstallItems[$0] == nil }
-            let selectedCount = selectable.filter { selectedFileItemsLocal.contains($0) }.count
+            let selectedCount = files.filter { selectedFileItemsLocal.contains($0) }.count
 
             return GroupedFiles(
                 category: category,
                 files: files,
                 totalSize: totalSize,
                 isExpanded: !collapsedCategories.contains(category),
-                allSelected: selectedCount == selectable.count && !selectable.isEmpty,
-                someSelected: selectedCount > 0 && selectedCount < selectable.count
+                allSelected: selectedCount == files.count,
+                someSelected: selectedCount > 0 && selectedCount < files.count
             )
         }
         .sorted { $0.category.sortOrder < $1.category.sortOrder }
@@ -209,62 +212,50 @@ struct FileListView: View {
 
                     // File list (simple or categorized based on viewMode)
                     ScrollView {
-                        if viewMode == .simple {
-                            // Simple flat list view
-                            LazyVStack(spacing: 0) {
-                                ForEach(Array(filteredFiles.enumerated()), id: \.element) { index, path in
-                                    VStack(spacing: 0) {
-                                        FileDetailsItem(
-                                            path: path,
-                                            removeAssociation: removeSingleZombieAssociation,
-                                            isSelected: binding(for: path)
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if !optionalFiles.isEmpty {
+                                Text("App data kept unless selected")
+                                    .font(.callout.weight(.semibold))
+                                    .padding(.top, 4)
+                                fileRows(optionalFiles)
+                                    .padding(.bottom, 12)
+                                if !regularFiles.isEmpty {
+                                    Divider().padding(.bottom, 6)
+                                }
+                            }
+                            if viewMode == .simple {
+                                fileRows(regularFiles)
+                            } else {
+                                LazyVStack(spacing: 8) {
+                                    ForEach(categorizedFiles, id: \.category) { group in
+                                        FileCategoryView(
+                                            group: group,
+                                            onToggleExpand: {
+                                                withAnimation(.easeInOut(duration: animationEnabled ? 0.2 : 0)) {
+                                                    toggleCategory(group.category)
+                                                }
+                                            },
+                                            onToggleSelection: {
+                                                toggleCategorySelection(group)
+                                            },
+                                            fileItemBinding: binding(for:),
+                                            removeAssociation: removeSingleZombieAssociation
                                         )
 
-                                        if index < filteredFiles.count - 1 {
-                                            Divider()
+                                        if group.category != categorizedFiles.last?.category {
+                                            Divider().padding(.vertical, 4)
                                         }
                                     }
                                 }
                             }
-                            .onAppear {
-                                updateSortedFiles()
-                                updateMemoizedFiles()
-                            }
-                            .onChange(of: sortedFiles) { _ in
-                                updateMemoizedFiles()
-                            }
-                        } else {
-                            // Categorized view
-                            LazyVStack(spacing: 8) {
-                                ForEach(categorizedFiles, id: \.category) { group in
-                                    FileCategoryView(
-                                        group: group,
-                                        onToggleExpand: {
-                                            withAnimation(.easeInOut(duration: animationEnabled ? 0.2 : 0)) {
-                                                toggleCategory(group.category)
-                                            }
-                                        },
-                                        onToggleSelection: {
-                                            toggleCategorySelection(group)
-                                        },
-                                        fileItemBinding: binding(for:),
-                                        removeAssociation: removeSingleZombieAssociation
-                                    )
-
-                                    if group.category != categorizedFiles.last?.category {
-                                        Divider()
-                                            .padding(.vertical, 4)
-                                    }
-                                }
-                            }
-                            .onAppear {
-                                updateSortedFiles()
-                                updateMemoizedFiles()
-                            }
-                            .onChange(of: sortedFiles) { _ in
-                                updateMemoizedFiles()
-                            }
                         }
+                    }
+                    .onAppear {
+                        updateSortedFiles()
+                        updateMemoizedFiles()
+                    }
+                    .onChange(of: sortedFiles) { _ in
+                        updateMemoizedFiles()
                     }
                     .scrollIndicators(scrollIndicators ? .automatic : .never)
                     .overlay {
@@ -393,6 +384,19 @@ struct FileListView: View {
         }
         .disabled(appState.isDeletingFiles)
 
+    }
+
+    private func fileRows(_ files: [URL]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(files.enumerated()), id: \.element) { index, path in
+                VStack(spacing: 0) {
+                    FileDetailsItem(path: path, removeAssociation: removeSingleZombieAssociation, isSelected: binding(for: path))
+                    if index < files.count - 1 {
+                        Divider()
+                    }
+                }
+            }
+        }
     }
 
     private func uninstallProgress(_ phase: AppState.UninstallPhase) -> some View {
