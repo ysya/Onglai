@@ -27,6 +27,7 @@ class AppPathFinder {
     // Shared properties
     private var appInfo: AppInfo
     private var locations: Locations
+    private let containerIdentifiers: [String]
     private var ownedFiles = Set<URL>()
     private(set) var optionalUninstallItems: [URL: String] = [:]
     private(set) var relatedUninstallItems: [URL: String] = [:]
@@ -88,6 +89,8 @@ class AppPathFinder {
         self.overrideSensitivityLevel = sensitivityOverride
         self.completion = completion
         self.scanID = scanID
+        let signedContainers = getSignedContainerIdentifiers(for: appInfo.path.path) ?? []
+        self.containerIdentifiers = signedContainers
 
         // Initialize cachedIdentifiers eagerly and thread-safely
         let formattedBundleId = appInfo.bundleIdentifier.pearFormat()
@@ -110,10 +113,10 @@ class AppPathFinder {
         }
 
         // Pre-format entitlements once to avoid repeated formatting in the hot path
-        let formattedEntitlements: [String] = appInfo.entitlements?.compactMap { entitlement in
+        let formattedEntitlements: [String] = signedContainers.compactMap { entitlement in
             let formatted = entitlement.pearFormat()
             return formatted.isEmpty ? nil : formatted
-        } ?? []
+        }
 
         // Pre-format team identifier once
         let formattedTeamIdentifier = appInfo.teamIdentifier?.pearFormat()
@@ -181,7 +184,7 @@ class AppPathFinder {
                 onReadError: recordReadFailure
             ))
             if let browser = DeletionSafetyPolicy.chromiumData(
-                appBundle: appInfo.path, userLibrary: userLibrary, installedApps: installedApps
+                appBundle: appInfo.path, userLibrary: userLibrary, installedApps: installedApps, onReadError: recordReadFailure
             ) {
                 if browser.otherOwners.isEmpty {
                     if let profile = browser.profile {
@@ -310,7 +313,8 @@ class AppPathFinder {
                 }
             }
         } catch {
-            recordReadFailure(error, at: location)
+            // This supplemental search can cross directories used by other apps.
+            // The ownership checks report permission failures for the target app separately.
         }
     }
 
@@ -730,7 +734,7 @@ class AppPathFinder {
                 && !locations.isProtectedFromDeletion(
                     url,
                     targetBundleIdentifier: appInfo.bundleIdentifier,
-                    entitlementIdentifiers: appInfo.entitlements ?? []
+                    entitlementIdentifiers: containerIdentifiers
                 )
         }
 

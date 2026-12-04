@@ -736,7 +736,7 @@ class SteamAppInfoFetcher {
 
 
 
-private func getEntitlements(for appPath: String) -> [String]? {
+func getSignedContainerIdentifiers(for appPath: String) -> [String]? {
     return autoreleasepool { () -> [String]? in
         let appURL = URL(fileURLWithPath: appPath) as CFURL
         var staticCode: SecStaticCode?
@@ -755,81 +755,76 @@ private func getEntitlements(for appPath: String) -> [String]? {
            let dict = info as? [String: Any],
            let entitlements = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any] {
 
-            var results: [String] = []
+            let appGroups = entitlements["com.apple.security.application-groups"] as? [String] ?? []
+            let iCloudContainers = entitlements["com.apple.developer.icloud-container-identifiers"] as? [String] ?? []
+            return appGroups + iCloudContainers
+        }
+        return nil
+    }
+}
 
-            // com.apple.security.application-groups
-            if let appGroups = entitlements["com.apple.security.application-groups"] as? [String] {
-                results.append(contentsOf: appGroups)
-            }
+private func getEntitlements(for appPath: String) -> [String]? {
+    guard var results = getSignedContainerIdentifiers(for: appPath) else { return nil }
 
-            // com.apple.developer.icloud-container-identifiers
-            if let icloudContainers = entitlements["com.apple.developer.icloud-container-identifiers"] as? [String] {
-                results.append(contentsOf: icloudContainers)
-            }
+    // Broad hints protect files from the orphan scanner.
+    return autoreleasepool {
+        // Skip generic binary names that could cause false positives
+        let excludedNames = ["crashhandler", "crash handler", "electron"]
 
-            // Note: Path-based entitlements (like temporary-exception.files paths) are not extracted
-            // as they cause false positives by matching generic folder names like "Desktop", "Documents"
-
-            // Skip generic binary names that could cause false positives
-            let excludedNames = ["crashhandler", "crash handler", "electron"]
-
-            // Scan Contents/MacOS folder for binary names
-            // App binaries often leave behind files/folders matching their names
-            let macosPath = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS")
-            if FileManager.default.fileExists(atPath: macosPath.path) {
-                do {
-                    let files = try FileManager.default.contentsOfDirectory(atPath: macosPath.path)
-                    for file in files where !file.hasPrefix(".") {
-                        let fileNameLower = file.lowercased()
-                        // Add binary name if not already present, length >= 5, and not excluded
-                        if !results.contains(file) && file.count >= 5 && !excludedNames.contains(fileNameLower) {
-                            results.append(file)
-                        }
+        // Scan Contents/MacOS folder for binary names
+        // App binaries often leave behind files/folders matching their names
+        let macosPath = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS")
+        if FileManager.default.fileExists(atPath: macosPath.path) {
+            do {
+                let files = try FileManager.default.contentsOfDirectory(atPath: macosPath.path)
+                for file in files where !file.hasPrefix(".") {
+                    let fileNameLower = file.lowercased()
+                    // Add binary name if not already present, length >= 5, and not excluded
+                    if !results.contains(file) && file.count >= 5 && !excludedNames.contains(fileNameLower) {
+                        results.append(file)
                     }
-                } catch {
-                    // Silently ignore errors (e.g., permission denied, folder doesn't exist)
                 }
+            } catch {
+                // Silently ignore errors (e.g., permission denied, folder doesn't exist)
             }
+        }
 
-            // Scan nested bundles one level deep in Contents/*/ for helper apps
-            // Example: Contents/SharedSupport/wpscloudsvr.app
-            let contentsPath = URL(fileURLWithPath: appPath).appendingPathComponent("Contents")
-            if FileManager.default.fileExists(atPath: contentsPath.path) {
-                do {
-                    let subdirs = try FileManager.default.contentsOfDirectory(at: contentsPath, includingPropertiesForKeys: nil)
-                    for subdir in subdirs where subdir.hasDirectoryPath {
-                        // Check for .app bundles in this subdirectory
-                        if let bundles = try? FileManager.default.contentsOfDirectory(at: subdir, includingPropertiesForKeys: nil) {
-                            for bundle in bundles where bundle.pathExtension == "app" {
-                                // Add bundle name (without .app extension)
-                                let bundleName = bundle.deletingPathExtension().lastPathComponent
-                                let bundleNameLower = bundleName.lowercased()
-                                if !results.contains(bundleName) && bundleName.count >= 5 && !excludedNames.contains(bundleNameLower) {
-                                    results.append(bundleName)
-                                }
+        // Scan nested bundles one level deep in Contents/*/ for helper apps
+        // Example: Contents/SharedSupport/wpscloudsvr.app
+        let contentsPath = URL(fileURLWithPath: appPath).appendingPathComponent("Contents")
+        if FileManager.default.fileExists(atPath: contentsPath.path) {
+            do {
+                let subdirs = try FileManager.default.contentsOfDirectory(at: contentsPath, includingPropertiesForKeys: nil)
+                for subdir in subdirs where subdir.hasDirectoryPath {
+                    // Check for .app bundles in this subdirectory
+                    if let bundles = try? FileManager.default.contentsOfDirectory(at: subdir, includingPropertiesForKeys: nil) {
+                        for bundle in bundles where bundle.pathExtension == "app" {
+                            // Add bundle name (without .app extension)
+                            let bundleName = bundle.deletingPathExtension().lastPathComponent
+                            let bundleNameLower = bundleName.lowercased()
+                            if !results.contains(bundleName) && bundleName.count >= 5 && !excludedNames.contains(bundleNameLower) {
+                                results.append(bundleName)
+                            }
 
-                                // Scan nested bundle's MacOS folder for binary names
-                                let nestedMacOS = bundle.appendingPathComponent("Contents/MacOS")
-                                if let binaries = try? FileManager.default.contentsOfDirectory(atPath: nestedMacOS.path) {
-                                    for binary in binaries where !binary.hasPrefix(".") && binary.count >= 5 {
-                                        let binaryNameLower = binary.lowercased()
-                                        if !results.contains(binary) && !excludedNames.contains(binaryNameLower) {
-                                            results.append(binary)
-                                        }
+                            // Scan nested bundle's MacOS folder for binary names
+                            let nestedMacOS = bundle.appendingPathComponent("Contents/MacOS")
+                            if let binaries = try? FileManager.default.contentsOfDirectory(atPath: nestedMacOS.path) {
+                                for binary in binaries where !binary.hasPrefix(".") && binary.count >= 5 {
+                                    let binaryNameLower = binary.lowercased()
+                                    if !results.contains(binary) && !excludedNames.contains(binaryNameLower) {
+                                        results.append(binary)
                                     }
                                 }
                             }
                         }
                     }
-                } catch {
-                    // Silently ignore errors (e.g., permission denied, folder doesn't exist)
                 }
+            } catch {
+                // Silently ignore errors (e.g., permission denied, folder doesn't exist)
             }
-
-            return results.isEmpty ? nil : results
         }
 
-        return nil
+        return results.isEmpty ? nil : results
     }
 }
 

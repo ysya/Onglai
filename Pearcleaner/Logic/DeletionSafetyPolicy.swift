@@ -178,7 +178,7 @@ enum DeletionSafetyPolicy {
                     add(directory, directory: true)
                 }
             } catch {
-                reportReadError(error, at: metadata)
+                if containerOwners.contains(name) { reportReadError(error, at: metadata) }
             }
         }
         result.formUnion(UninstallSupportArtifacts.ownedPaths(
@@ -290,23 +290,27 @@ enum DeletionSafetyPolicy {
         return value
     }
 
-    private static let publishedChromiumDirectories = [
-        "com.google.Chrome": "Google/Chrome",
-        "com.brave.Browser": "BraveSoftware/Brave-Browser"
+    private static let publishedChromiumDirectories: [String: (team: String, profile: String, cache: String)] = [
+        "com.google.Chrome": ("EQHXZ8M8AV", "Google/Chrome", "Google/Chrome"),
+        "com.brave.Browser": ("KL8N8XSYF4", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser"),
+        // Crest stores its Chromium engine cache below its own product directory.
+        "com.pauldavis.crest": ("3U2R97HLXF", "Crest", "Crest/Chromium")
     ]
 
     private static func chromiumDirectory(for bundle: Bundle) -> String? {
         chromiumProductDirectory(bundle.infoDictionary?["CrProductDirName"] as? String)
-            ?? bundle.bundleIdentifier.flatMap { publishedChromiumDirectories[$0] }
+            ?? bundle.bundleIdentifier.flatMap { publishedChromiumDirectories[$0]?.profile }
     }
 
-    static func chromiumData(appBundle: URL, userLibrary: URL, installedApps: [URL]) -> ChromiumData? {
+    static func chromiumData(
+        appBundle: URL, userLibrary: URL, installedApps: [URL], onReadError: (Error, String) -> Void = { _, _ in }
+    ) -> ChromiumData? {
         guard isUnaliased(appBundle), let app = Bundle(url: appBundle), let identifier = app.bundleIdentifier,
               let product = chromiumDirectory(for: app) else { return nil }
-        let knownPublisher = ["com.google.Chrome": "EQHXZ8M8AV", "com.brave.Browser": "KL8N8XSYF4"][identifier]
-        if let knownPublisher {
-            guard matchesPublisher(appBundle, identifier: identifier, team: knownPublisher),
-                  product == publishedChromiumDirectories[identifier] else { return nil }
+        let published = publishedChromiumDirectories[identifier]
+        if let published {
+            guard matchesPublisher(appBundle, identifier: identifier, team: published.team),
+                  product == published.profile else { return nil }
         } else {
             let frameworks = appBundle.appendingPathComponent("Contents/Frameworks")
             let children = (try? FileManager.default.contentsOfDirectory(at: frameworks, includingPropertiesForKeys: nil)) ?? []
@@ -320,14 +324,19 @@ enum DeletionSafetyPolicy {
             }) else { return nil }
         }
 
-        func directory(in folder: String) -> URL? {
+        func directory(in folder: String, product: String) -> URL? {
             let candidate = userLibrary.appendingPathComponent("\(folder)/\(product)").standardizedFileURL
-            guard isUnaliased(candidate), let values = try? candidate.resourceValues(forKeys: [.isDirectoryKey, .nameKey]),
-                  values.isDirectory == true, values.name == candidate.lastPathComponent else { return nil }
-            return candidate
+            guard isUnaliased(candidate) else { return nil }
+            do {
+                let values = try candidate.resourceValues(forKeys: [.isDirectoryKey, .nameKey])
+                return values.isDirectory == true && values.name == candidate.lastPathComponent ? candidate : nil
+            } catch {
+                if !isMissingFileError(error) { onReadError(error, candidate.path) }
+                return nil
+            }
         }
-        let profile = directory(in: "Application Support")
-        let cache = directory(in: "Caches")
+        let profile = directory(in: "Application Support", product: product)
+        let cache = directory(in: "Caches", product: published?.cache ?? product)
         guard profile != nil || cache != nil else { return nil }
 
         let appPath = appBundle.resolvingSymlinksInPath().path

@@ -344,13 +344,24 @@
         }
       }
     },
-    "%lld of %lld visible items selected" : {
+    "%lld of %lld removable results selected" : {
       "extractionState" : "manual",
       "localizations" : {
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已選取目前顯示的 %2$lld 個項目中的 %1$lld 個"
+            "value" : "已選取 %1$lld 個，目前有 %2$lld 個可移除的結果"
+          }
+        }
+      }
+    },
+    "%lld unverified matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個未確認歸屬的項目"
           }
         }
       }

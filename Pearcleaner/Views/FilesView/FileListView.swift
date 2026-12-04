@@ -57,7 +57,7 @@ struct FileListView: View {
     private var selection: FileSelectionSummary {
         FileSelectionSummary(
             selected: appState.selectedItems,
-            visible: filteredFiles.filter { appState.verifiedUninstallItems.contains($0) },
+            visible: filteredFiles,
             optIn: Set(appState.optionalUninstallItems.keys)
         )
     }
@@ -74,7 +74,7 @@ struct FileListView: View {
     let removePath: (URL) -> Void
 
 
-    var filteredFiles: [URL] {
+    private var searchResults: [URL] {
         if searchText.isEmpty {
             return memoizedFiles
         } else {
@@ -84,6 +84,10 @@ struct FileListView: View {
             }
         }
     }
+
+    private var filteredFiles: [URL] { searchResults.filter(appState.verifiedUninstallItems.contains) }
+
+    private var possibleMatches: [URL] { searchResults.filter { !appState.verifiedUninstallItems.contains($0) } }
 
     // Categorized files grouped by category
     var categorizedFiles: [GroupedFiles] {
@@ -130,7 +134,7 @@ struct FileListView: View {
 
                     // Stats header
                     HStack {
-                        Text("\(selection.visibleSelectedCount) of \(selection.visible.count) visible items selected")
+                        Text("\(selection.visibleSelectedCount) of \(selection.visible.count) removable results selected")
                             .font(.caption)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
 
@@ -147,11 +151,22 @@ struct FileListView: View {
                     }
                     .padding(.vertical)
 
-                    if memoizedFiles.contains(where: { !appState.verifiedUninstallItems.contains($0) }) {
-                        Text("Shared files and files with unverified ownership are kept.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.bottom, 5)
+                    if !possibleMatches.isEmpty {
+                        DisclosureGroup("\(possibleMatches.count) unverified matches") {
+                            Text("Shared files and files with unverified ownership are kept.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(possibleMatches, id: \.self) { path in
+                                        FileDetailsItem(path: path, removeAssociation: removeSingleZombieAssociation,
+                                                        isSelected: .constant(false))
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 150)
+                        }
+                        .padding(.bottom, 6)
                     }
 
                     if !appState.relatedUninstallItems.isEmpty {
@@ -253,7 +268,7 @@ struct FileListView: View {
                     }
                     .scrollIndicators(scrollIndicators ? .automatic : .never)
                     .overlay {
-                        if !searchText.isEmpty && memoizedFiles.isEmpty {
+                        if !searchText.isEmpty && searchResults.isEmpty {
                             UtilityPageStatus(title: "No matching files", systemImage: "magnifyingglass",
                                               action: ("Clear Search", { searchText = "" }))
                         }

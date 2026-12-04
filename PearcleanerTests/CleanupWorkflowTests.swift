@@ -38,6 +38,27 @@ final class CleanupWorkflowTests: XCTestCase {
         XCTAssertEqual(Set(found.map(\.path)), Set([support, scripts, preferences, container].map(\.path)))
     }
 
+    func testOnlyKnownContainerMetadataFailuresAffectTheUninstallWarning() throws {
+        let manager = FileManager.default
+        let library = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: library) }
+        let identifier = "com.example.Browser"
+        let known = library.appendingPathComponent("Containers/\(identifier)")
+        let unknown = library.appendingPathComponent("Containers/\(UUID().uuidString)")
+        let metadataName = ".com.apple.containermanagerd.metadata.plist"
+        for directory in [known, unknown] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("<?xml version=\"1.0\"?><plist><dict>".utf8).write(to: directory.appendingPathComponent(metadataName))
+        }
+        var unreadable = Set<String>()
+        let owned = DeletionSafetyPolicy.ownedLibraryFiles(bundleIdentifier: identifier, userLibrary: library, localLibrary: nil) {
+            _, path in _ = unreadable.insert(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
+
+        XCTAssertTrue(owned.isEmpty)
+        XCTAssertEqual(unreadable, [known.appendingPathComponent(metadataName).standardizedFileURL.path])
+    }
+
     func testUninstallFindsOnlyTheSelectedAppsDarwinCaches() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -350,23 +371,43 @@ final class CleanupWorkflowTests: XCTestCase {
         XCTAssertEqual(findPaths(), [cache.path])
     }
 
-    func testUninstallDoesNotClaimChromeOrBraveDataForAnUnsignedBundle() throws {
+    func testUninstallDoesNotClaimPublishedBrowserDirectoriesForAnUnsignedBundle() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? manager.removeItem(at: root) }
         let library = root.appendingPathComponent("Library")
-        for (identifier, profile) in [("com.google.Chrome", "Google/Chrome"), ("com.brave.Browser", "BraveSoftware/Brave-Browser")] {
+        let browsers = [
+            ("com.google.Chrome", "Google/Chrome", "Google/Chrome"),
+            ("com.brave.Browser", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser"),
+            ("com.pauldavis.crest", "Crest", "Crest/Chromium")
+        ]
+        for (identifier, profile, cache) in browsers {
             let app = root.appendingPathComponent("\(identifier).app")
             try makeUninstallBundle(at: app, executable: "Browser", identifier: identifier)
-            for location in ["Application Support", "Caches"] {
-                try manager.createDirectory(at: library.appendingPathComponent("\(location)/\(profile)"), withIntermediateDirectories: true)
+            for location in ["Application Support/\(profile)", "Caches/\(cache)"] {
+                try manager.createDirectory(at: library.appendingPathComponent(location), withIntermediateDirectories: true)
             }
-
-            let found = DeletionSafetyPolicy.ownedLibraryFiles(
-                bundleIdentifier: identifier, userLibrary: library, localLibrary: nil, appBundle: app
-            ) { _, _ in XCTFail("The fixture is readable") }
-            XCTAssertTrue(found.isEmpty)
+            XCTAssertNil(DeletionSafetyPolicy.chromiumData(appBundle: app, userLibrary: library, installedApps: []))
         }
+    }
+
+    func testSignedContainerIdentifiersExcludeTheRuntimeExecutableName() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let app = root.appendingPathComponent("Browser.app")
+        try makeUninstallBundle(at: app, executable: "Chromium", identifier: "com.example.Browser")
+        let executable = app.appendingPathComponent("Contents/MacOS/Chromium")
+        try Data(contentsOf: URL(fileURLWithPath: "/usr/bin/true")).write(to: executable)
+        let file = root.appendingPathComponent("Entitlements.plist")
+        let groups = ["group.com.example.Browser"]
+        let entitlements = try PropertyListSerialization.data(
+            fromPropertyList: ["com.apple.security.application-groups": groups], format: .xml, options: 0
+        )
+        try entitlements.write(to: file)
+        _ = try NativeSystemTool.run("/usr/bin/codesign", ["--force", "--sign", "-", "--entitlements", file.path, app.path])
+
+        XCTAssertEqual(getSignedContainerIdentifiers(for: app.path), groups)
     }
 
     private func makeUninstallBundle(at bundle: URL, executable: String, identifier: String, extraInfo: [String: Any] = [:]) throws {
